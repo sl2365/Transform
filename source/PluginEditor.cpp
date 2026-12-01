@@ -797,41 +797,13 @@ public:
 
         void nudge(int direction)
         {
-            std::array<float, transform::sequencer::stepCount> values {};
-            for (int step = 0; step < transform::sequencer::stepCount; ++step)
-            {
-                const auto index = static_cast<size_t>(step);
-                values[index] = steps[index]->convertFrom0to1(
-                    steps[index]->getValue());
-            }
-            for (int step = 0; step < transform::sequencer::stepCount; ++step)
-            {
-                const int source = (step - direction
-                    + transform::sequencer::stepCount)
-                    % transform::sequencer::stepCount;
-                setParameterActualValue(steps[static_cast<size_t>(step)],
-                                        values[static_cast<size_t>(source)]);
-            }
+            processor.nudgeSequencerPattern(false, direction);
             repaint();
         }
 
         void nudgeGates(int direction)
         {
-            std::array<float, transform::sequencer::stepCount> values {};
-            for (int step = 0; step < transform::sequencer::stepCount; ++step)
-            {
-                const auto index = static_cast<size_t>(step);
-                values[index] = gateSteps[index]->convertFrom0to1(
-                    gateSteps[index]->getValue());
-            }
-            for (int step = 0; step < transform::sequencer::stepCount; ++step)
-            {
-                const int source = (step - direction
-                    + transform::sequencer::stepCount)
-                    % transform::sequencer::stepCount;
-                setParameterActualValue(gateSteps[static_cast<size_t>(step)],
-                                        values[static_cast<size_t>(source)]);
-            }
+            processor.nudgeSequencerPattern(true, direction);
             repaint();
         }
 
@@ -1230,7 +1202,7 @@ public:
             graphics.drawText("!!!", randomButtonBounds(),
                               juce::Justification::centred, false);
             const auto slots = assignedSlots();
-            const auto depthColour = filterColourForId(1, 0);
+            const auto depthColour = themeColour;
             if (slots.empty())
             {
                 graphics.setColour(knobLabelColour.darker(0.25f));
@@ -1379,7 +1351,7 @@ public:
             }
             else if (event.x >= getWidth() - 24)
                 setParameterActualValue(choices[static_cast<size_t>(slot)], 0.0f);
-            else
+            else if (targetEnableBounds(slot, visibleRow).contains(event.getPosition()))
                 setParameterActualValue(enabled[static_cast<size_t>(slot)],
                                         enabledForSlot(slot) ? 0.0f : 1.0f);
             repaint();
@@ -1595,6 +1567,16 @@ public:
                 : 1.0f;
         }
 
+        juce::Rectangle<int> targetEnableBounds(int slot, int visibleRow) const
+        {
+            const juce::Font font(juce::FontOptions(10.5f,
+                enabledForSlot(slot) ? juce::Font::bold : juce::Font::plain));
+            const auto caption = transform::sequencer::targetName(choiceForSlot(slot));
+            const int width = juce::jlimit(0, juce::jmax(0, getWidth() - 61),
+                static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(font, caption))));
+            return { 8, 20 + visibleRow * rowHeight, 30 + width, rowHeight - 2 };
+        }
+
         juce::Rectangle<int> depthBoundsForVisibleRow(int visibleRow) const
         {
             return { 18, 21 + visibleRow * rowHeight, 16, 16 };
@@ -1756,6 +1738,10 @@ public:
         gateModeButton.setColour(juce::ToggleButton::textColourId,
                                  knobLabelColour);
         gateModeButton.getProperties().set("sequencerLabelStyle", true);
+        nudgeLeft.getProperties().set("midiLearnId", "sequencerStepNudge");
+        nudgeRight.getProperties().set("midiLearnId", "sequencerStepNudge");
+        gateNudgeLeft.getProperties().set("midiLearnId", "sequencerGateNudge");
+        gateNudgeRight.getProperties().set("midiLearnId", "sequencerGateNudge");
         nudgeLeft.setName("Nudge pattern left");
         nudgeRight.setName("Nudge pattern right");
         gateNudgeLeft.setName("Nudge Gates left");
@@ -2631,11 +2617,11 @@ private:
     LookAndFeel patternMenuLookAndFeel { true };
     StepGrid grid;
     TargetList targets;
-    juce::ToggleButton hostSync;
-    juce::ToggleButton enabledButton;
-    juce::ToggleButton bipolarButton;
-    juce::ToggleButton animateButton;
-    juce::ToggleButton gateModeButton;
+    dca::compactRadio::LedLabelToggle hostSync;
+    dca::compactRadio::LedLabelToggle enabledButton;
+    dca::compactRadio::LedLabelToggle bipolarButton;
+    dca::compactRadio::LedLabelToggle animateButton;
+    dca::compactRadio::LedLabelToggle gateModeButton;
     juce::ToggleButton rangeLinkButton;
     juce::ToggleButton colourLockButton;
     SteppedComboBox waveformBox;
@@ -3457,7 +3443,12 @@ public:
             const auto targetName = parameter != nullptr ? parameter->getName(64)
                 : id == "sequencerWaveformAction" ? juce::String("WAVEFORM")
                 : id == "sequencerUserWaveformAction" ? juce::String("USER") : id;
-            editor.information.setText("MIDI LEARN | Move a MIDI controller for " + targetName + ".", juce::dontSendNotification);
+            if (id == "sequencerStepNudge" || id == "sequencerGateNudge")
+                editor.information.setText("MIDI LEARN | Turn an absolute MIDI CC knob for "
+                    + juce::String(id == "sequencerStepNudge" ? "STEPS" : "GATE") + " nudge.",
+                    juce::dontSendNotification);
+            else
+                editor.information.setText("MIDI LEARN | Move a MIDI controller for " + targetName + ".", juce::dontSendNotification);
         }
         refresh();
     }
@@ -4311,9 +4302,22 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
 
 TransformAudioProcessorEditor::~TransformAudioProcessorEditor()
 {
+    closingEditor = true;
     stopTimer();
-    if (zoomMenuOpen)
-        juce::PopupMenu::dismissAllActiveMenus();
+    juce::PopupMenu::dismissAllActiveMenus();
+    presetFileChooser.reset();
+    if (presetOverwriteWindow != nullptr)
+    {
+        presetOverwriteWindow->exitModalState(0);
+        presetOverwriteWindow->setLookAndFeel(nullptr);
+        presetOverwriteWindow.reset();
+    }
+    if (presetDeleteWindow != nullptr)
+    {
+        presetDeleteWindow->exitModalState(0);
+        presetDeleteWindow->setLookAndFeel(nullptr);
+        presetDeleteWindow.reset();
+    }
     processor.cancelMidiLearn();
     midiLearnOverlay.reset();
     saveInterfaceSettings();
@@ -5262,15 +5266,16 @@ void TransformAudioProcessorEditor::showPresetContextMenu(
     juce::PopupMenu menu;
     menu.setLookAndFeel(&lookAndFeel);
     if (file.existsAsFile())
-    {
-        menu.addItem(1, "Copy preset");
-        menu.addSeparator();
-    }
-    menu.addItem(2, "Paste preset here",
+        menu.addItem(1, "Copy");
+    menu.addItem(2, "Paste",
                  copiedPresetFile.existsAsFile()
                     && ! favouritesViewSelected
                     && selectedPresetFolder.isDirectory());
-    lookAndFeel.setPopupBorderColour(filterAccent(1));
+    if (file.existsAsFile() && file.hasFileExtension(presetFileExtension))
+    {
+        menu.addSeparator();
+        menu.addItem(3, "Delete");
+    }
     const auto safeThis = juce::Component::SafePointer<
         TransformAudioProcessorEditor>(this);
     const auto destinationFolder = selectedPresetFolder;
@@ -5286,8 +5291,82 @@ void TransformAudioProcessorEditor::showPresetContextMenu(
                     editor->copyPreset(file);
                 else if (result == 2)
                     editor->pastePresetIntoFolder(destinationFolder);
+                else if (result == 3)
+                    editor->confirmDeletePreset(file);
             }
         });
+}
+
+void TransformAudioProcessorEditor::confirmDeletePreset(const juce::File& file)
+{
+    const auto root = TransformAudioProcessor::getPresetsDirectory();
+    if (closingEditor || presetDeleteWindow != nullptr
+        || presetOverwriteWindow != nullptr
+        || ! file.existsAsFile() || ! file.hasFileExtension(presetFileExtension)
+        || ! file.isAChildOf(root))
+        return;
+
+    presetDeleteWindow = std::make_unique<juce::AlertWindow>(
+        "Delete Preset?",
+        "Are you sure you want to delete the preset '" + file.getFileNameWithoutExtension()
+            + "'?\n\nThe preset will be moved to the system Recycle Bin or Trash.",
+        juce::AlertWindow::WarningIcon, this);
+    presetDeleteWindow->setLookAndFeel(&lookAndFeel);
+    presetDeleteWindow->addButton("Cancel", 0,
+        juce::KeyPress(juce::KeyPress::escapeKey, 0, 0));
+    presetDeleteWindow->addButton("Delete", 1);
+
+    const auto safeThis = juce::Component::SafePointer<
+        TransformAudioProcessorEditor>(this);
+    presetDeleteWindow->enterModalState(
+        true,
+        juce::ModalCallbackFunction::create(
+            [safeThis, file](int result)
+            {
+                auto* editor = safeThis.getComponent();
+                if (editor == nullptr || editor->closingEditor
+                    || editor->presetDeleteWindow == nullptr)
+                    return;
+
+                editor->presetDeleteWindow->setLookAndFeel(nullptr);
+                editor->presetDeleteWindow.reset();
+                if (result != 1)
+                    return;
+
+                const auto rootDirectory = TransformAudioProcessor::getPresetsDirectory();
+                if (! file.existsAsFile() || ! file.hasFileExtension(presetFileExtension)
+                    || ! file.isAChildOf(rootDirectory) || ! file.moveToTrash())
+                {
+                    juce::AlertWindow::showMessageBoxAsync(
+                        juce::AlertWindow::WarningIcon,
+                        "Preset Deletion Failed",
+                        "The preset could not be moved to the system Recycle Bin or Trash.",
+                        "OK", editor);
+                    return;
+                }
+
+                const auto relativePath = file.getRelativePathFrom(rootDirectory)
+                    .replaceCharacter('\\', '/');
+                const int favouriteIndex = editor->favouritePresetPaths.indexOf(relativePath, true);
+                if (favouriteIndex >= 0)
+                {
+                    editor->favouritePresetPaths.remove(favouriteIndex);
+                    editor->saveFavouritePresets();
+                }
+                if (editor->copiedPresetFile == file)
+                    editor->copiedPresetFile = juce::File();
+                if (editor->processor.getCurrentPresetFile() == file)
+                    editor->processor.parameters.state.removeProperty("currentPresetPath", nullptr);
+                if (editor->currentPresetFile == file)
+                    editor->currentPresetFile = juce::File();
+
+                editor->refreshPresetList();
+                editor->information.setText(
+                    "PRESET DELETED: " + file.getFileNameWithoutExtension()
+                        + "\nThe preset has been moved to the system Recycle Bin or Trash.",
+                    juce::dontSendNotification);
+            }),
+        false);
 }
 
 void TransformAudioProcessorEditor::showCreatePresetFolderDialog(
@@ -5818,7 +5897,62 @@ void TransformAudioProcessorEditor::saveCurrentPreset()
         return;
     }
 
-    const auto result = processor.savePresetToFile(currentPresetFile);
+    requestPresetSave(currentPresetFile, false);
+}
+
+void TransformAudioProcessorEditor::requestPresetSave(const juce::File& file, bool saveAs)
+{
+    if (closingEditor || presetOverwriteWindow != nullptr
+        || presetDeleteWindow != nullptr)
+        return;
+
+    if (! file.existsAsFile())
+    {
+        writePresetFile(file, saveAs, false);
+        return;
+    }
+
+    presetOverwriteWindow = std::make_unique<juce::AlertWindow>(
+        "Overwrite Preset?",
+        "Are you sure you want to overwrite the preset '" + file.getFileNameWithoutExtension()
+            + "'?\n\nThe existing preset will be replaced with the current settings.",
+        juce::AlertWindow::WarningIcon, this);
+    presetOverwriteWindow->setLookAndFeel(&lookAndFeel);
+    presetOverwriteWindow->addButton("Cancel", 0,
+        juce::KeyPress(juce::KeyPress::escapeKey, 0, 0));
+    presetOverwriteWindow->addButton("Overwrite", 1);
+
+    const auto safeThis = juce::Component::SafePointer<
+        TransformAudioProcessorEditor>(this);
+    presetOverwriteWindow->enterModalState(
+        true,
+        juce::ModalCallbackFunction::create(
+            [safeThis, file, saveAs](int result)
+            {
+                auto* editor = safeThis.getComponent();
+                if (editor == nullptr || editor->closingEditor
+                    || editor->presetOverwriteWindow == nullptr)
+                    return;
+
+                editor->presetOverwriteWindow->setLookAndFeel(nullptr);
+                editor->presetOverwriteWindow.reset();
+                if (result == 1)
+                    editor->writePresetFile(file, saveAs, true);
+            }),
+        false);
+}
+
+void TransformAudioProcessorEditor::writePresetFile(const juce::File& file, bool saveAs,
+                                          bool overwriteConfirmed)
+{
+    // Recheck the destination before writing, in case a new file appeared.
+    if (! overwriteConfirmed && file.existsAsFile())
+    {
+        requestPresetSave(file, saveAs);
+        return;
+    }
+
+    const auto result = processor.savePresetToFile(file);
     if (result.failed())
     {
         information.setText("PRESET SAVE FAILED | " + result.getErrorMessage(),
@@ -5826,11 +5960,23 @@ void TransformAudioProcessorEditor::saveCurrentPreset()
         return;
     }
 
-    refreshPresetList();
+    if (saveAs)
+    {
+        currentPresetFile = file;
+        selectedPresetFolder = file.getParentDirectory();
+        rebuildPresetFolderTree();
+    }
+    else
+    {
+        refreshPresetList();
+    }
     updatePresetNavigationDisplay();
     information.setText(
-        "PRESET SAVED: " + currentPresetFile.getFileNameWithoutExtension()
-            + "\nThe current preset file has been overwritten with the latest settings.",
+        juce::String(saveAs ? "PRESET SAVED AS: " : "PRESET SAVED: ")
+            + file.getFileNameWithoutExtension()
+            + (overwriteConfirmed
+                ? "\nThe preset file has been overwritten with the latest settings."
+                : "\nThe preset has been saved."),
         juce::dontSendNotification);
 }
 
@@ -5856,8 +6002,7 @@ void TransformAudioProcessorEditor::showPresetSaveAs()
         TransformAudioProcessorEditor>(this);
     presetFileChooser->launchAsync(
         juce::FileBrowserComponent::saveMode
-            | juce::FileBrowserComponent::canSelectFiles
-            | juce::FileBrowserComponent::warnAboutOverwriting,
+            | juce::FileBrowserComponent::canSelectFiles,
         [safeThis](const juce::FileChooser& chooser)
         {
             auto* editor = safeThis.getComponent();
@@ -5882,23 +6027,7 @@ void TransformAudioProcessorEditor::showPresetSaveAs()
                 return;
             }
 
-            const auto result = editor->processor.savePresetToFile(file);
-            if (result.failed())
-            {
-                editor->information.setText(
-                    "PRESET SAVE FAILED | " + result.getErrorMessage(),
-                    juce::dontSendNotification);
-                return;
-            }
-
-            editor->currentPresetFile = file;
-            editor->selectedPresetFolder = parentDirectory;
-            editor->rebuildPresetFolderTree();
-            editor->updatePresetNavigationDisplay();
-            editor->information.setText(
-                "PRESET SAVED AS: " + file.getFileNameWithoutExtension()
-                    + "\nThe Save button now overwrites this file; use Save As... to save another copy.",
-                juce::dontSendNotification);
+            editor->requestPresetSave(file, true);
         });
 }
 

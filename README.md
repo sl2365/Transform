@@ -158,6 +158,8 @@ COMP applies automatic makeup gain scaled with the selected ratio. Gain Reductio
 - **THEME:** 0% shows the optional background artwork, 50% is plain charcoal and 100% is dark petrol green (RGB 12, 67, 70). The colour bar fades in from transparent at 0% to fully opaque at 50%, then stays opaque. Double-click or middle-click to reset to 50%; the setting is saved in Settings.ini.
 - **Power:** enable or bypass processing.
 - **Preset browser:** browse folders, favourites, save, copy/paste, and step through presets.
+
+  Preset SAVE and SAVE AS require confirmation before replacing an existing file. Right-click a preset for Copy, Paste and Delete; confirmed deletion moves the preset to the system Recycle Bin or Trash.
 - **Randomise (!!!):** generate new settings for the selected module’s visible, applicable rotary controls. Power, modes, inactive voices, master MIX/OUT, theme, sequencer, MIDI assignments, input gains, tuning reference and noise gate are unchanged. Feedback, voice levels, EQ boosts and wet blend use moderated random ranges.
 
   This changes live parameter values, not the saved preset; use left double-click to restore individual saved values, or reload the preset to restore them all.
@@ -222,7 +224,9 @@ Click the MIDI socket icon immediately left of Random. Blue outlines show eligib
 
 Assignments are omni-channel, one CC per parameter and one parameter per CC; reassigning either replaces its previous mapping. Channel-mode CCs 120–127 are reserved. Mappings are saved independently of presets in `Transform_Data/Settings/MidiLearn.ini` and loaded by new instances. The host must deliver MIDI CC events to the plugin.
 
-Controller updates are coalesced on the message thread (approximately 60 Hz), not sample-accurate. WAVEFORM and USER can also be learned: CC values select items across the available list, and the chosen pattern replaces the current steps. USER uses the naturally sorted saved sequence files; an empty list does nothing. Repeated CC values in the same item do not reload a pattern. Selection works with the editor closed; the display synchronises when opened. A single 7-bit CC can address at most 128 distinct choices. MIDI Learn covers visible effect knobs, individual power controls, radio-choice groups, SCALE, standard parameter-backed sequencer controls and visible assigned target-depth knobs; GUI-only controls, step graph and compound polarity control are not included.
+Controller updates are coalesced on the message thread (approximately 60 Hz), not sample-accurate. WAVEFORM and USER can also be learned: CC values select items across the available list, and the chosen pattern replaces the current steps. USER uses the naturally sorted saved sequence files; an empty list does nothing. Repeated CC values in the same item do not reload a pattern. Selection works with the editor closed; the display synchronises when opened. A single 7-bit CC can address at most 128 distinct choices.
+
+The STEPS and GATE nudge arrow pairs can also be learned independently. Use absolute CC encoders: each one-unit change rotates the corresponding 32-cell pattern one cell, with wraparound. Learning sets the starting position without moving the pattern; restored assignments use the first received position as their baseline. MIDI Learn covers visible effect knobs, individual power controls, radio-choice groups, SCALE, standard parameter-backed sequencer controls and visible assigned target-depth knobs; GUI-only controls, step graph and compound polarity control are not included.
 
 ## Sequencer and Gate
 
@@ -318,4 +322,3 @@ Both new engines are independent creative implementations; neither is a clone of
 **Micro-loop MIDI voice modes:** Poly plays up to eight notes; Mono uses last-note priority and captures a fresh waveform when the selected note changes. Legato uses last-note priority but retains the waveform and amplitude envelope while notes overlap. Releasing the newest note returns to the most recently held note.
 
 GLIDE (0–500 ms) smooths pitch transitions between overlapping Mono or Legato notes; 0 ms switches immediately. The VOICES selector sits beneath MODE and is visible only when Micro-loop and MIDI are selected. GLIDE remains dimmed outside Mono and Legato Micro-loop MIDI operation. DIRECTION is grouped with ALGORITHM. Changing voice mode clears held notes and requires a new note-on.
-

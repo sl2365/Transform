@@ -1,5 +1,12 @@
 # Transform Changelog
 
+## 1.44.0 — Template v0.1.28 interface consistency — 1 December 2026
+
+- Port absolute CC MIDI Learn for STEPS and GATE nudge arrow pairs; one position increment rotates one cell, with no movement during learning.
+- Match target depth colour to the theme accent and restrict LED-label hit areas to the visible span.
+- Port preset overwrite confirmation and Copy/Paste/Delete menu with Recycle Bin deletion, including editor-safe modal cleanup.
+- Preserve DSP, parameter schema, existing MIDI IDs, layout and resources. Windows and host verification pending.
+
 ## 1.43.25 — Resize tracking compile fix — 28 November 2026
 
 - Restore editor-width tracking for the zoom information display, without changing the global default zoom on ordinary resizing. Fix MSVC C2065 in PluginEditor.cpp. Preserve all other functionality.

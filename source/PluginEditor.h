@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "CompactRadioStyle.h"
 #include <cmath>
 #include <functional>
 
@@ -239,19 +240,19 @@ private:
     Dial* pitchFormantDial = nullptr;
     std::array<Dial*, 6> pitchExtraDials {};
     juce::Label pitchAlgorithmLabel;
-    std::array<juce::ToggleButton, 7> pitchAlgorithmButtons;
+    std::array<dca::compactRadio::LedLabelToggle, 7> pitchAlgorithmButtons;
     std::unique_ptr<juce::ParameterAttachment> pitchAlgorithmAttachment;
     std::array<std::array<Dial*, transform::harmony::controlsPerVoice>,
                transform::harmony::voiceCount> harmonyDials {};
-    std::array<juce::ToggleButton, transform::harmony::voiceCount> harmonyVoicePower;
+    std::array<dca::compactRadio::LedLabelToggle, transform::harmony::voiceCount> harmonyVoicePower;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, transform::harmony::voiceCount> harmonyVoiceAttachments;
     juce::Label harmonyModeLabel;
-    std::array<juce::ToggleButton, 3> harmonyModeButtons;
+    std::array<dca::compactRadio::LedLabelToggle, 3> harmonyModeButtons;
     std::unique_ptr<juce::ParameterAttachment> harmonyModeAttachment;
     std::array<Dial*, 9> freqDials {};
     juce::Label freqModeLabel;
-    std::array<juce::ToggleButton, 4> freqModeButtons;
-    juce::ToggleButton freqSyncButton, freqRelativeButton;
+    std::array<dca::compactRadio::LedLabelToggle, 4> freqModeButtons;
+    dca::compactRadio::LedLabelToggle freqSyncButton, freqRelativeButton;
     Dial* freqRelativeDial = nullptr;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> freqRelativeAttachment;
     Dial* freqDivisionDial = nullptr;
@@ -259,29 +260,29 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> freqSyncAttachment;
     std::array<Dial*, 12> freezeDials {};
     juce::Label freezeVoiceModeLabel;
-    std::array<juce::ToggleButton, transform::freeze::voiceModeNames.size()> freezeVoiceModeButtons;
+    std::array<dca::compactRadio::LedLabelToggle, transform::freeze::voiceModeNames.size()> freezeVoiceModeButtons;
     std::unique_ptr<juce::ParameterAttachment> freezeVoiceModeAttachment;
     juce::Label freezeAlgorithmLabel;
-    std::array<juce::ToggleButton, transform::freeze::algorithmNames.size()> freezeAlgorithmButtons;
+    std::array<dca::compactRadio::LedLabelToggle, transform::freeze::algorithmNames.size()> freezeAlgorithmButtons;
     std::unique_ptr<juce::ParameterAttachment> freezeAlgorithmAttachment;
     juce::Label freezeModeLabel, freezeDirectionLabel;
-    std::array<juce::ToggleButton, transform::freeze::modeNames.size()> freezeModeButtons;
-    std::array<juce::ToggleButton, transform::freeze::directionNames.size()> freezeDirectionButtons;
+    std::array<dca::compactRadio::LedLabelToggle, transform::freeze::modeNames.size()> freezeModeButtons;
+    std::array<dca::compactRadio::LedLabelToggle, transform::freeze::directionNames.size()> freezeDirectionButtons;
     std::unique_ptr<juce::ParameterAttachment> freezeModeAttachment, freezeDirectionAttachment;
     std::array<Dial*, 9> morphDials {};
     juce::Label morphModeLabel;
-    std::array<juce::ToggleButton, 3> morphModeButtons;
+    std::array<dca::compactRadio::LedLabelToggle, 3> morphModeButtons;
     std::unique_ptr<juce::ParameterAttachment> morphModeAttachment;
     std::array<Dial*, 16> vocoderDials {};
     Dial* vocoderBandsDial = nullptr;
     juce::Label vocoderCarrierLabel;
-    std::array<juce::ToggleButton, 4> vocoderCarrierButtons;
+    std::array<dca::compactRadio::LedLabelToggle, 4> vocoderCarrierButtons;
     std::unique_ptr<juce::ParameterAttachment> vocoderCarrierAttachment;
     std::array<Dial*, 7> deEssDials {};
     std::array<Dial*, 12> channelDials {};
     juce::Label deEssModeLabel, deEssMonitorLabel;
-    std::array<juce::ToggleButton, transform::deess::modeNames.size()> deEssModeButtons;
-    std::array<juce::ToggleButton, transform::deess::monitorNames.size()> deEssMonitorButtons;
+    std::array<dca::compactRadio::LedLabelToggle, transform::deess::modeNames.size()> deEssModeButtons;
+    std::array<dca::compactRadio::LedLabelToggle, transform::deess::monitorNames.size()> deEssMonitorButtons;
     std::unique_ptr<juce::ParameterAttachment> deEssModeAttachment, deEssMonitorAttachment;
     class ReductionMeter final : public juce::Component
     {
@@ -311,7 +312,7 @@ private:
     ZoomHitButton logoHitArea;
     bool zoomMenuOpen = false;
     std::array<juce::ToggleButton, transform::modules::count> moduleTabs;
-    std::array<juce::ToggleButton, transform::modules::count> modulePower;
+    std::array<dca::compactRadio::LedLabelToggle, transform::modules::count> modulePower;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,
                transform::modules::count> moduleAttachments;
     class TunerDisplay final : public juce::Component
@@ -331,7 +332,7 @@ private:
     void updateModuleEditorVisibility();
     void updateTunerDisplay();
     int selectedModule = 0;
-    juce::ToggleButton bypassButton;
+    dca::compactRadio::LedLabelToggle bypassButton;
     std::unique_ptr<juce::ParameterAttachment> bypassAttachment;
     juce::ToggleButton mixLockButton;
     juce::ToggleButton presetBrowserButton;
@@ -352,6 +353,9 @@ private:
     std::unique_ptr<FolderTreeItem> presetFolderRoot;
     std::unique_ptr<juce::FileChooser> presetFileChooser;
     std::unique_ptr<juce::AlertWindow> presetFolderNameWindow;
+    std::unique_ptr<juce::AlertWindow> presetOverwriteWindow;
+    std::unique_ptr<juce::AlertWindow> presetDeleteWindow;
+    bool closingEditor = false;
     juce::Array<juce::File> visiblePresetFiles;
     juce::File selectedPresetFolder;
     juce::File currentPresetFile;
@@ -409,6 +413,9 @@ private:
     void loadFavouritePresets();
     void saveFavouritePresets() const;
     void saveCurrentPreset();
+    void requestPresetSave(const juce::File&, bool saveAs);
+    void writePresetFile(const juce::File&, bool saveAs, bool overwriteConfirmed);
+    void confirmDeletePreset(const juce::File&);
     void showPresetSaveAs();
     int getNumRows() override;
     void paintListBoxItem(int, juce::Graphics&, int, int, bool) override;
