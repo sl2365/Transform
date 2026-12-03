@@ -51,6 +51,14 @@ TransformAudioProcessor::TransformAudioProcessor()
         value.store(-1.0f, std::memory_order_relaxed);
     parameters.state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     getSettingsDirectory().createDirectory();
+    themeSettings = getSettingsDirectory();
+    if (themeSettings.createDirectory().failed() || !themeSettings.hasWriteAccess())
+        themeSettings = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("Dead Channel Audio").getChildFile(juce::String(JucePlugin_Name) + "_Data")
+            .getChildFile("Settings");
+    themeSettings.createDirectory();
+    templateTheme::readTheme(themeSettings.getChildFile("Theme.xml"), componentColours);
+
     getPresetsDirectory().createDirectory();
     getSequencesDirectory().createDirectory();
     loadDefaultInterfacePreferences();
@@ -221,6 +229,7 @@ void TransformAudioProcessor::timerCallback()
 
 bool TransformAudioProcessor::isMidiLearnTarget(const juce::String& id) const
 {
+    for (const auto* colourId : colourIds) if (id == colourId) return false;
     return id == waveformLearnId || id == userWaveformLearnId
         || isSequencerNudge(id) || parameters.getParameter(id) != nullptr;
 }

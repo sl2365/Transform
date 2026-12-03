@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "ThemePalette.h"
 #include "TransformSequencer.h"
 #include "TransformModules.h"
 #include "TransformTune.h"
@@ -45,6 +46,9 @@ public:
 
     // MIDI learn is independent of preset state. All mapping edits and host
     // notifications run on the message thread; audio only captures CC bytes.
+    templateTheme::Palette& componentPalette() noexcept { return componentColours; }
+    juce::File& componentThemeFile() noexcept { return associatedThemeFile; }
+    const juce::File& componentThemeSettings() const noexcept { return themeSettings; }
     bool isMidiLearnTarget(const juce::String& id) const;
     void nudgeSequencerPattern(bool gates, int displacement);
     int getEditorZoomPercent() const noexcept { return editorZoomPercent.load(); }
@@ -97,6 +101,8 @@ public:
         const juce::String& parameterId) const noexcept;
 
 private:
+    templateTheme::Palette componentColours = templateTheme::factoryPalette();
+    juce::File associatedThemeFile, themeSettings;
     static constexpr int midiCCCount = 120; // Channel-mode CCs 120–127 are reserved.
     std::array<std::atomic<std::uint64_t>, midiCCCount> midiIncoming {};
     std::array<std::atomic<int>, midiCCCount> midiFirstValue {};

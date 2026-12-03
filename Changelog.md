@@ -1,5 +1,12 @@
 # Transform Changelog
 
+## 1.44.1 — Component theme editor and HSL MIDI Learn exclusion — 3 December 2026
+
+- Ported Template v0.1.34 floating Theme Editor, 40-role palette, XML storage and independent gradient endpoints; adapted Transform-specific module controls, tuner, reduction meters and header spacing.
+- Retained Transform factory accent, sequencer HSL behaviour and existing artwork mapping.
+- Excluded HUE, SAT and LUM from MIDI Learn, including restored MIDI mappings; retained host parameters and colour reset/lock behaviour.
+- Matched shared preset and sequence chooser lifecycle for floating-window stacking.
+
 ## 1.44.0 — Template v0.1.28 interface consistency — 1 December 2026
 
 - Port absolute CC MIDI Learn for STEPS and GATE nudge arrow pairs; one position increment rotates one cell, with no movement during learning.

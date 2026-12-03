@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "ComponentThemeEditor.h"
 #include "CompactRadioStyle.h"
 #include <cmath>
 #include <functional>
@@ -167,6 +168,7 @@ private:
         std::function<juce::String()> parameterIdProvider;
         bool dragHandleOnly = false;
         bool dragHandleRight = false;
+        void refreshThemeColour();
         void setTargetAppearance(bool assigned, juce::Colour accent);
         void paint(juce::Graphics&) override;
         void mouseDrag(const juce::MouseEvent&) override;
@@ -187,10 +189,12 @@ private:
     class MidiLearnOverlay;
     class SequencerPanel;
     class FolderTreeItem;
-    class LookAndFeel final : public juce::LookAndFeel_V4
+    class LookAndFeel final : public juce::LookAndFeel_V4, public templateTheme::PaletteProvider
     {
     public:
         explicit LookAndFeel(bool compactPopupFont = false);
+        void setThemePalette(const templateTheme::Palette& palette);
+        const templateTheme::Palette& getThemePalette() const noexcept override { return *componentPalette; }
         juce::Label* createSliderTextBox(juce::Slider&) override;
         juce::Font getPopupMenuFont() override;
         juce::Font getComboBoxFont(juce::ComboBox&) override;
@@ -220,6 +224,8 @@ private:
             return popupBorderColour;
         }
     private:
+        templateTheme::Palette initialPalette = templateTheme::factoryPalette();
+        const templateTheme::Palette* componentPalette = &initialPalette;
         juce::Colour popupBorderColour;
         bool useCompactPopupFont = false;
     };
@@ -336,6 +342,10 @@ private:
     std::unique_ptr<juce::ParameterAttachment> bypassAttachment;
     juce::ToggleButton mixLockButton;
     juce::ToggleButton presetBrowserButton;
+    juce::ToggleButton componentThemeButton;
+    std::unique_ptr<templateTheme::ComponentThemeEditor> componentThemeEditor;
+    bool presetChooserActive = false;
+    void refreshComponentTheme();
     juce::ToggleButton previousPresetButton;
     juce::ToggleButton nextPresetButton;
     PresetDisplayLabel currentPresetLabel;

@@ -216,6 +216,10 @@ Resetting a linked sequencer range retains the normal range-link behaviour. Thes
 
 The padlock to the right of the LUM label saves the current three-knob colour as the default in `Settings/SequencerColour.xml`. It lights yellow when the current colour matches the stored default and is locked. While lit, loading a Transform preset preserves the default colour. Clicking the lit lock unlocks it so presets can supply their own colours. Editing the colour away from the default extinguishes the lock; returning to the exact default lights it again. Clicking an unlit lock saves the current colour as the new default. New instances read that default; existing instances retain their own loaded default until recreated or explicitly changed. DAW project state restores the actual HSL values and the explicit unlock state, regardless of the current global default. A colour change does not write a file unless the padlock is clicked.
 
+## Component theme
+
+The gear button beside the preset browser opens the floating Theme Editor. Select a colour role, edit its swatch, reset one or all roles, or load/save a complete XML palette. Save Default writes `Settings/Theme.xml` for new instances. Themes are independent of presets, host state and the sequencer HSL colour controls. The THEME knob blends the artwork into the centre gradient (50%) and then into the right gradient (100%); both gradient endpoints are editable.
+
 ## MIDI Learn
 
 MIDI Learn and existing assignments remain available when the plug-in’s own Power switch is off, as long as the host delivers MIDI CC messages. Native host bypass is separate; CCs are also captured in the bypass callback when the host invokes it. A host that suspends processing or stops forwarding MIDI while bypassed cannot be controlled by the plug-in.
@@ -226,7 +230,7 @@ Assignments are omni-channel, one CC per parameter and one parameter per CC; rea
 
 Controller updates are coalesced on the message thread (approximately 60 Hz), not sample-accurate. WAVEFORM and USER can also be learned: CC values select items across the available list, and the chosen pattern replaces the current steps. USER uses the naturally sorted saved sequence files; an empty list does nothing. Repeated CC values in the same item do not reload a pattern. Selection works with the editor closed; the display synchronises when opened. A single 7-bit CC can address at most 128 distinct choices.
 
-The STEPS and GATE nudge arrow pairs can also be learned independently. Use absolute CC encoders: each one-unit change rotates the corresponding 32-cell pattern one cell, with wraparound. Learning sets the starting position without moving the pattern; restored assignments use the first received position as their baseline. MIDI Learn covers visible effect knobs, individual power controls, radio-choice groups, SCALE, standard parameter-backed sequencer controls and visible assigned target-depth knobs; GUI-only controls, step graph and compound polarity control are not included.
+The STEPS and GATE nudge arrow pairs can also be learned independently. Use absolute CC encoders: each one-unit change rotates the corresponding 32-cell pattern one cell, with wraparound. Learning sets the starting position without moving the pattern; restored assignments use the first received position as their baseline. MIDI Learn covers visible effect knobs, individual power controls, radio-choice groups, SCALE, standard parameter-backed sequencer controls and visible assigned target-depth knobs; GUI-only controls, HUE/SAT/LUM, step graph and compound polarity control are not included.
 
 ## Sequencer and Gate
 
