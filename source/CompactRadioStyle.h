@@ -18,6 +18,13 @@ inline constexpr int rowPitch = 20;
 inline constexpr int headingInset = static_cast<int>(centreX - diameter * 0.5f);
 inline juce::Colour textColour() { return juce::Colour(0xff8d949e); }
 
+inline constexpr float smallSequencerDiameter = 8.0f;
+inline float labelLedDiameter(const juce::ToggleButton& button)
+{
+    return static_cast<bool>(button.getProperties().getWithDefault("smallSequencerLed", false))
+        ? smallSequencerDiameter : diameter;
+}
+
 // The layout cell may include empty space for alignment, but only the visible
 // LED-to-text span is interactive. Keep that span independent of the glow.
 class LedLabelToggle final : public juce::ToggleButton
@@ -45,9 +52,10 @@ public:
             : sequencer ? juce::FontOptions(10.5f, juce::Font::bold) : juce::FontOptions(11.0f));
         const float textWidth = juce::GlyphArrangement::getStringWidth(font, getButtonText());
         const float fixedCentre = static_cast<float>(getProperties().getWithDefault("fixedLedCentreX", -1.0f));
-        const float left = fixedCentre >= 0.0f ? fixedCentre - diameter * 0.5f
-            : (static_cast<float>(getWidth()) - diameter - 5.0f - textWidth) * 0.5f;
-        const int textX = juce::roundToInt(left + diameter + 5.0f);
+        const float ledDiameter = labelLedDiameter(*this);
+        const float left = fixedCentre >= 0.0f ? fixedCentre - ledDiameter * 0.5f
+            : (static_cast<float>(getWidth()) - ledDiameter - 5.0f - textWidth) * 0.5f;
+        const int textX = juce::roundToInt(left + ledDiameter + 5.0f);
         return x >= static_cast<int>(std::floor(left))
             && x < static_cast<int>(std::ceil(static_cast<float>(textX) + textWidth));
     }

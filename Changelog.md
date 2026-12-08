@@ -1,5 +1,13 @@
 # Transform Changelog
 
+## 1.44.2 — Shared theme, zoom and sequencer interface consistency — 8 December 2026
+
+- Port Template v0.1.41 Theme Editor verbatim: XML-only themes, recursive Load menu, associated-file Save confirmation, scaled floating window and editable hex preview.
+- Match Template zoom popup header sizing, native typography, row geometry and current zoom display; retain Transform palette and instance/default zoom storage.
+- Match MIDI Map glyph colour to the preset icon; reduce Animate, Host Sync and Bipolar LEDs to the shared 8 px diameter (ON remains 10 px).
+- Replace the cycling Gate Mode control with four vertically arranged, mutually exclusive amber radio choices without a heading; retain the existing host parameter and MIDI mapping.
+- No DSP changes. Windows build and host visual/interaction checks remain pending.
+
 ## 1.44.1 — Component theme editor and HSL MIDI Learn exclusion — 3 December 2026
 
 - Ported Template v0.1.34 floating Theme Editor, 40-role palette, XML storage and independent gradient endpoints; adapted Transform-specific module controls, tuner, reduction meters and header spacing.

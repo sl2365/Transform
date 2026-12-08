@@ -218,7 +218,7 @@ The padlock to the right of the LUM label saves the current three-knob colour as
 
 ## Component theme
 
-The gear button beside the preset browser opens the floating Theme Editor. Select a colour role, edit its swatch, reset one or all roles, or load/save a complete XML palette. Save Default writes `Settings/Theme.xml` for new instances. Themes are independent of presets, host state and the sequencer HSL colour controls. The THEME knob blends the artwork into the centre gradient (50%) and then into the right gradient (100%); both gradient endpoints are editable.
+The gear button beside the preset browser opens the floating Theme Editor. Select a colour role, edit its swatch or click the hex preview to type or paste a six-digit RGB code, and reset one or all roles. Load lists `.xml` themes in the Themes folder and nested subfolders. Save confirms and overwrites the associated theme; if no theme is associated, it opens Save As. Save As chooses a new destination. The floating editor follows GUI zoom. Set as Default writes `Settings/Theme.xml` for new instances. Themes are independent of presets, host state and the sequencer HSL colour controls. The THEME knob blends the artwork into the centre gradient (50%) and then into the right gradient (100%); both gradient endpoints are editable.
 
 ## MIDI Learn
 

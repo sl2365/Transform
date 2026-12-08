@@ -192,7 +192,9 @@ private:
     class LookAndFeel final : public juce::LookAndFeel_V4, public templateTheme::PaletteProvider
     {
     public:
-        explicit LookAndFeel(bool compactPopupFont = false);
+        explicit LookAndFeel(bool compactPopupFont = false, bool zoomPopup = false);
+        void getIdealPopupMenuSectionHeaderSizeWithOptions(const juce::String&, int, int&, int&, const juce::PopupMenu::Options&) override;
+        void drawPopupMenuSectionHeader(juce::Graphics&, const juce::Rectangle<int>&, const juce::String&) override;
         void setThemePalette(const templateTheme::Palette& palette);
         const templateTheme::Palette& getThemePalette() const noexcept override { return *componentPalette; }
         juce::Label* createSliderTextBox(juce::Slider&) override;
@@ -228,6 +230,7 @@ private:
         const templateTheme::Palette* componentPalette = &initialPalette;
         juce::Colour popupBorderColour;
         bool useCompactPopupFont = false;
+        bool useZoomPopup = false;
     };
 
     TransformAudioProcessor& processor;
@@ -235,6 +238,7 @@ private:
     // and is destroyed before the editor releases it.
     const juce::Image backgroundImage;
     LookAndFeel lookAndFeel;
+    LookAndFeel zoomLookAndFeel { false, true };
     juce::Component content;
     std::vector<std::unique_ptr<Dial>> dials;
     Dial* mixDial = nullptr;
