@@ -18,14 +18,14 @@ set "PROJECT_ROOT=%~dp0"
 set "SOURCE_DIR=%PROJECT_ROOT%source"
 set "BUILD_DIR=%PROJECT_ROOT%build"
 set "DIST_DIR=%PROJECT_ROOT%dist"
-set "CMAKE_EXE=%PROJECT_ROOT%..\_Tools\cmake\_4.4.2\bin\cmake.exe"
+set "CMAKE_EXE=%PROJECT_ROOT%..\_Tools\cmake\_4.5.1\bin\cmake.exe"
 set "JUCE_CMAKE=%PROJECT_ROOT%..\_Tools\JUCE\_9.0.4\CMakeLists.txt"
 set "JUCE_CACHE_MARKER=%BUILD_DIR%\.juce-9.0.4"
 set "BUNDLE_BINARY=%BUILD_DIR%\Transform_artefacts\Release\VST3\Transform.vst3\Contents\x86_64-win\Transform.vst3"
 set "FINAL_PLUGIN=%DIST_DIR%\Transform.vst3"
 
 echo.
-echo Transform 64-bit VST3 - v1.44.2 Build
+echo Transform 64-bit VST3 - v1.47.5 Build
 echo ======================================
 echo.
 
@@ -41,7 +41,7 @@ echo.
 echo [1/4] Checking requirements...
 if not exist "%CMAKE_EXE%" goto :missing_cmake
 if not exist "%JUCE_CMAKE%" goto :missing_juce
-for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h TransformModules.h TransformSequencer.h) do (
+for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h TransformModules.h TransformGrain.h TransformSequencer.h SharedHeaderLayout.h SortedChoiceAttachment.h) do (
     if not exist "%SOURCE_DIR%\%%F" goto :missing_source
 )
 if not exist "%PROJECT_ROOT%Resources\logo.png" goto :missing_logo

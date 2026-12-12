@@ -4,6 +4,7 @@
 #include "TransformHarmony.h"
 #include "TransformFreq.h"
 #include "TransformFreeze.h"
+#include "TransformGrain.h"
 #include "TransformMorph.h"
 #include "TransformVocoder.h"
 #include "TransformDeEss.h"
@@ -15,7 +16,7 @@ namespace transform::modules
 {
 enum class Id : std::size_t
 {
-    tune, pitch, freq, harmony, freeze, vocoder, morph, deEss, channel, count
+    tune, pitch, freq, harmony, freeze, grain, vocoder, morph, deEss, channel, count
 };
 inline constexpr std::size_t count = static_cast<std::size_t>(Id::count);
 constexpr std::size_t index(Id id) noexcept { return static_cast<std::size_t>(id); }
@@ -33,6 +34,7 @@ inline constexpr std::array<Info, count> info {{
     { "freqEnabled", "FREQ", "Displace frequencies by a fixed number of Hz.", "Shift in Hz | Stereo offset | Feedback | Sidebands" },
     { "harmonyEnabled", "HARMONY", "Add up to four pitched harmony voices to the lead.", "Four parallel voices | Interval | Pan | Level" },
     { "freezeEnabled", "FREEZE", "Capture audio as grains or pitched micro-loops, or convert rhythm to shaker percussion.", "Granular | Micro-loop | Shaker" },
+    { "grainEnabled", "GRAIN", "Continuously reconstruct incoming audio with independently manipulated grains.", "Granular resynthesis | Pitch | Randomisation | Feedback" },
     { "vocoderEnabled", "VOCODER", "Apply the input spectral envelope to a synth, noise or external carrier.", "8–48-band filter bank | MIDI synth | Noise | Sidechain" },
     { "morphEnabled", "MORPH", "Resynthesise detected notes with adjustable harmonics and sub-octave.", "Pitch-following additive resynthesis | Harmonics | Subharmonic" },
     { "deEssEnabled", "DE-ESS", "Reduce excessive sibilant frequencies in the input.", "Frequency | Threshold | Reduction | Attack and release" },
@@ -42,7 +44,7 @@ inline constexpr std::array<Info, count> info {{
 // Provisional serial order, independent of the order of editing tabs.
 // DE-ESS conditions the input; CHANNEL is the final tonal/dynamics stage.
 inline constexpr std::array<Id, count> signalOrder {{
-    Id::deEss, Id::tune, Id::pitch, Id::harmony, Id::freeze,
+    Id::deEss, Id::tune, Id::pitch, Id::harmony, Id::freeze, Id::grain,
     Id::morph, Id::vocoder, Id::freq, Id::channel
 }};
 using Enabled = std::array<bool, count>;
@@ -51,8 +53,8 @@ using Enabled = std::array<bool, count>;
 class Chain
 {
 public:
-    void prepare(double sampleRate, int channels) { pitchEngine.prepare(sampleRate, channels); analysisCache.prepare(pitchEngine.latency()); harmonyEngine.prepare(sampleRate, channels); freqEngine.prepare(sampleRate, channels); freezeEngine.prepare(sampleRate, channels); morphEngine.prepare(sampleRate, channels); vocoderEngine.prepare(sampleRate, channels, pitchEngine.latency()); deEssEngine.prepare(sampleRate, channels); channelEngine.prepare(sampleRate, channels); }
-    void reset() noexcept { pitchEngine.reset(); harmonyEngine.reset(); freqEngine.reset(); freezeEngine.reset(); morphEngine.reset(); vocoderEngine.reset(); deEssEngine.reset(); channelEngine.reset(); }
+    void prepare(double sampleRate, int channels) { pitchEngine.prepare(sampleRate, channels); analysisCache.prepare(pitchEngine.latency()); harmonyEngine.prepare(sampleRate, channels); freqEngine.prepare(sampleRate, channels); freezeEngine.prepare(sampleRate, channels); grainEngine.prepare(sampleRate, channels); morphEngine.prepare(sampleRate, channels); vocoderEngine.prepare(sampleRate, channels, pitchEngine.latency()); deEssEngine.prepare(sampleRate, channels); channelEngine.prepare(sampleRate, channels); }
+    void reset() noexcept { pitchEngine.reset(); harmonyEngine.reset(); freqEngine.reset(); freezeEngine.reset(); grainEngine.reset(); morphEngine.reset(); vocoderEngine.reset(); deEssEngine.reset(); channelEngine.reset(); }
     int latency() const noexcept { return pitchEngine.latency(); }
     void setEnabled(const Enabled& states) noexcept { enabled = states; }
     void setPitchControls(float semitones, float cents, float formant, bool masterEnabled, const pitch::Enhancements& enhancements = {},
@@ -76,6 +78,12 @@ public:
     void setFreezeControls(const freeze::Controls& values, bool masterEnabled) noexcept
     { freezeEngine.setControls(masterEnabled && isEnabled(Id::freeze), values); }
     void disableFreeze() noexcept { freezeEngine.disable(); }
+    void setGrainControls(const grain::Controls& values, bool masterEnabled, double bpm) noexcept
+    { grainEngine.setControls(masterEnabled && isEnabled(Id::grain), values, bpm); }
+    void requestGrainActivity() noexcept { grainEngine.requestActivity(); }
+    bool readGrainActivity(grain::Activity& result) const noexcept { return grainEngine.readActivity(result); }
+    void publishGrainActivity() noexcept { grainEngine.publishActivityIfRequested(); }
+    void disableGrain() noexcept { grainEngine.disable(); }
     void setMorphControls(const morph::Controls& values, bool masterEnabled) noexcept
     { morphEngine.setControls(masterEnabled && isEnabled(Id::morph), values); }
     void disableMorph() noexcept { morphEngine.disable(); }
@@ -108,6 +116,7 @@ public:
         pitchEngine.process(left, right, dryL, dryR, &analysisCache);
         harmonyEngine.process(harmonyInputL, harmonyInputR, left, right, &analysisCache);
         freezeEngine.process(left, right);
+        grainEngine.process(left, right);
         morphEngine.process(left, right);
         vocoderEngine.process(left, right, sideL, sideR, sideAvailable);
         freqEngine.process(left, right);
@@ -120,6 +129,7 @@ private:
     harmony::Engine harmonyEngine;
     freq::Engine freqEngine;
     freeze::Engine freezeEngine;
+    grain::Engine grainEngine;
     morph::Engine morphEngine;
     vocoder::Engine vocoderEngine;
     deess::Engine deEssEngine;

@@ -15,7 +15,7 @@
 
 # Introduction
 
-**Transform** is a Windows x64 VST3 pitch, voice and creative sound manipulation project by Dead Channel Audio. Its nine independently switchable modules share a contextual editor, MIX/OUT controls and a complete 32-step sequencer. TUNE provides monophonic pitch detection, a chromatic tuner and scale-based pitch correction.
+**Transform** is a Windows x64 VST3 pitch, voice and creative sound manipulation project by Dead Channel Audio. Its ten independently switchable modules share a contextual editor, MIX/OUT controls and a complete 32-step sequencer. TUNE provides monophonic pitch detection, a chromatic tuner and scale-based pitch correction.
 
 PITCH provides seven source-optimised and creative pitch modes (Chords, Vocal, Granular, Bass, Beats, Textures and Alternator), with independent formant shifting in Chords mode. HARMONY adds up to four parallel interval voices. FREQ provides stereo frequency shifting, modulation, tempo-synced filtered feedback and ring modulation.
 
@@ -36,11 +36,11 @@ Credits: Many thanks to Artvera for the logo.
 Use the current development build with a fresh plugin instance when testing.
 
 - **Logo:** click to open or close the GUI Zoom menu and choose a GUI zoom from 75% to 300%, in 25% increments. The window can also be resized using its corner. Zoom is saved with each DAW plug-in instance, not with effect presets. Use **Set as Default** in the GUI Zoom menu to save the current zoom as the starting size for new instances in Settings.ini. Closing the editor preserves its instance zoom.
-- **Module tabs:** click TUNE, PITCH, FREQ, HARMONY, FREEZE, VOCODER, MORPH, DE-ESS or CHANNEL to edit that module. The aqua LED inside each tab independently enables or bypasses the module; multiple modules may be enabled at once. All start disabled. Power states are saved and host-automatable; selecting a tab does not change any power state.
+- **Module tabs:** click TUNE, PITCH, FREQ, HARMONY, FREEZE, GRAIN, VOCODER, MORPH, DE-ESS or CHANNEL to edit that module. The aqua LED inside each tab independently enables or bypasses the module; multiple modules may be enabled at once. All start disabled. Power states are saved and host-automatable; selecting a tab does not change any power state.
 
   Each plugin instance remembers its selected tab when the editor is closed and reopened; the tab is also stored in host state, independently of sound presets.
 
-- **Module editor:** TUNE displays the live tuner and correction controls, PITCH displays its transposition controls, HARMONY displays all four voices simultaneously, FREQ displays all eleven frequency-shifting controls, FREEZE displays twelve capture/playback knobs and algorithm, voice, mode and direction selectors, MORPH displays its nine resynthesis knobs and mode selector, VOCODER displays sixteen compact effect knobs, a BANDS rotary and the CARRIER radio selector, DE-ESS displays its seven rotary controls, two radio selectors and gain-reduction meter, and CHANNEL displays twelve dynamics and tone controls in two panels, with a compressor gain-reduction meter.
+- **Module editor:** TUNE displays the live tuner and correction controls, PITCH displays its transposition controls, HARMONY displays all four voices simultaneously, FREQ displays all eleven frequency-shifting controls, FREEZE displays twelve capture/playback knobs and algorithm, voice, mode and direction selectors, GRAIN displays a live grain-activity graph and twenty granular resynthesis knobs and a density sync LED, MORPH displays its nine resynthesis knobs and mode selector, VOCODER displays sixteen compact effect knobs, a BANDS rotary and the CARRIER radio selector, DE-ESS displays its seven rotary controls, two radio selectors and gain-reduction meter, and CHANNEL displays twelve dynamics and tone controls in two panels, with a compressor gain-reduction meter.
 
   Selected tabs are gold; unselected tabs are grey, independently of the aqua LEDs.
 
@@ -74,7 +74,7 @@ Unsupported controls are dimmed rather than silently ignored. GLIDE, DETUNE, FEE
 
 The spectral engine processes single notes and chords without changing playback duration. With both TUNE correction and PITCH neutral or disabled, audio passes unchanged after latency compensation. BLEND (0–100%, default 100%) mixes this module independently of the master MIX; at zero, TUNE correction remains audible if enabled.
 
-With PITCH alone enabled, set both BLEND and master MIX to 100% for shifted-only audio; master MIX defaults to 35% and otherwise reintroduces the original audio. FEEDBACK (0–95%, default 0%) sends the transformed lead through a separate pitch-shifting loop, adding the manual interval on each repeat (approximately one FFT frame of delay per repeat). At zero pitch this is a short delay.
+With PITCH alone enabled, set both BLEND and master MIX to 100% for shifted-only audio; master MIX defaults to -30% (35% wet) and otherwise reintroduces the original audio. FEEDBACK (0–95%, default 0%) sends the transformed lead through a separate pitch-shifting loop, adding the manual interval on each repeat (approximately one FFT frame of delay per repeat). At zero pitch this is a short delay.
 
 Feedback is bounded internally and high settings can be loud; lower OUT as needed. Formant preservation and transient phase reset are approximations. Vocal is a first-stage pitch-synchronous shifter, not a formant-preserving vocal-tract model. Unvoiced input may remain audible at full BLEND in Vocal mode. Mode switching during playback can produce transition artifacts; choose the mode before playback for critical use.
 
@@ -113,6 +113,16 @@ With full BLEND the output is silent when no notes are held; lower BLEND to hear
 CAPTURE (100–8000 ms, default 2000) selects the newest portion of the available history; SIZE (20–500 ms) controls grain duration, POSITION (0–100%) scans from newest to oldest, DENSITY (2–8 gr) sets overlapping grains per voice, SMOOTH (0–100%) adjusts the grain crossfade shape and DRIFT (0–100%) varies successive grain positions. DIRECTION selects Forward or Reverse. BLEND (0–100%) mixes the module with its input.
 
 Short captures and large pitch shifts may restrict effective grain length. Captures omit initial and trailing near-silence; internal quiet regions may still be selected by POSITION. Captured audio is temporary and not saved in presets. Changes to grain parameters take effect as grains are generated. Very quiet sources may need more input level to trigger acquisition, and multiple MIDI voices can increase output gain.
+
+### GRAIN
+
+Enable GRAIN and set the master MIX to 100% to audition its output. GRAIN continuously reconstructs the incoming audio using grains from a rolling recording buffer. It does not hold or freeze a captured fragment. SIZE (5–500 ms), DENSITY (1–100 grains/sec), PITCH (-24 to 24 st), POS (0–2000 ms) and SPRAY (0–1000 ms) determine duration, scheduling, transposition and selection of recent recorded audio. At POS 0 the reader still reserves enough safe history for interpolation and the selected transposition. During startup the engine shortens grains as necessary until enough history becomes available. Grain scheduling may produce gaps at low densities.
+
+SIZE VAR (0–100%), PITCH VAR (0–24 st), GAIN VAR (0–24 dB attenuation) and REVERSE (0–100% probability) independently randomise individual grains. SHAPE morphs the grain envelope from tapered to hard-edged, retaining a short edge taper. SPREAD randomises stereo placement; TIMING varies grain onset spacing. FDBK (0–80%) recirculates the reconstructed signal before output gain; LO CUT (20–2000 Hz) and HI CUT (1000–20000 Hz) shape that signal, with the outer endpoints bypassing the corresponding filters. GAIN (-12 to 12 dB) sets wet level. The module MIX is bipolar (-100% dry, 0% equal balance, 100% wet), and is independent of master MIX.
+
+The orange S LED beside DENSITY switches between free grains per second and host-tempo-derived onset intervals (straight and triplet divisions from 1/1 through 1/32 T). Each mode retains its own setting; the synced default is 1/4. This changes the rate, not absolute transport-grid phase; TIMING still varies individual intervals. SNAP quantises transposition including PITCH VAR to Off, 1, 2, 3, 4, 5, 7 or 12 semitones. GLIDE bends each grain from its initial pitch to an end pitch up to 24 semitones higher or lower (total pitch bounded to ±48 semitones); zero retains constant pitch. PAN biases stereo distribution; SPREAD adds variation. The live graph shows actual active and briefly retained recent grains: logarithmic source age (older left, recent right), pitch in semitones, duration/envelope and amplitude, with separate forward/reverse colours. Short onsets between snapshots are retained when no grains are active, and marks persist briefly for readability. The ACTIVE count is the actual snapshot count, not the number of retained marks. The graph updates only while visible and clears when audio processing stops.
+
+The rolling buffer is independent of FREEZE and PITCH. Bandlimited, multirate source history and cached windowed-sinc interpolation reduce aliasing during upward transposition. Grain pitch/size/position/envelope changes take effect on new grains; blend, feedback, filter and gain transitions are smoothed. The engine has no additional reported fixed latency, but grain history produces intentional variable delay and startup fill time. The feedback tail fades and stops after 15 seconds of near-silent input. All 22 underlying parameters (including free density, synced division, sync state and GLIDE) are sequencer targets and support MIDI Learn and host automation. The displayed DENSITY dial targets the currently selected rate parameter. GRAIN starts disabled.
 
 ### MORPH
 
@@ -154,7 +164,7 @@ GATE (-80 to -20 dB, minimum disables), COMP (0–100%, compression amount), THR
 
 COMP applies automatic makeup gain scaled with the selected ratio. Gain Reduction indicates compressor attenuation before makeup, gate/EQ/saturation and master MIX; display is capped at 48 dB. Enable the module and adjust only the controls needed. Large boosts and saturation can produce output above full scale; reduce OUT as needed.
 
-- **MIX / OUT:** blend the dry and processed signals and adjust output level. The Mix Lock preserves the Mix setting when loading presets.
+- **MIX / OUT:** blend the dry and processed signals and adjust output level. MIX is displayed from -100% (dry) through 0% (equal blend) to 100% (wet); the underlying 0–100 parameter and DSP remain unchanged. The Mix Lock preserves the Mix setting when loading presets.
 - **THEME:** 0% shows the optional background artwork, 50% is plain charcoal and 100% is dark petrol green (RGB 12, 67, 70). The colour bar fades in from transparent at 0% to fully opaque at 50%, then stays opaque. Double-click or middle-click to reset to 50%; the setting is saved in Settings.ini.
 - **Power:** enable or bypass processing.
 - **Preset browser:** browse folders, favourites, save, copy/paste, and step through presets.
@@ -168,7 +178,7 @@ COMP applies automatic makeup gain scaled with the selected ratio. Gain Reductio
 
 DE-ESS uses a stereo-linked, adjustable-width band detector with optional body-relative threshold adaptation and complementary band subtraction or broadband gain control, with no additional FFT or latency. The Gain Reduction meter measures the internal attenuation, before downstream modules and master MIX; in Split-band mode it is not the reduction of the entire signal.
 
-Its removed-signal monitor is routed through subsequent enabled modules; bypass those modules for isolated auditioning. The provisional serial order is DE-ESS → TUNE → PITCH → HARMONY → FREEZE → MORPH → VOCODER → FREQ → CHANNEL. TUNE analyses the original input. At full PITCH BLEND, correction and manual transposition share the selected lead engine.
+Its removed-signal monitor is routed through subsequent enabled modules; bypass those modules for isolated auditioning. The provisional serial order is DE-ESS → TUNE → PITCH → HARMONY → FREEZE → GRAIN → MORPH → VOCODER → FREQ → CHANNEL. TUNE analyses the original input. At full PITCH BLEND, correction and manual transposition share the selected lead engine.
 
 At partial BLEND, a parallel correction-only reference is used when correction is active, so BLEND never removes tuning. At zero BLEND only the correction reference is audible. Both paths use the same fixed delay; the unused FFT sleeps after its transition. FEEDBACK uses a separate instance of the selected pitch engine only when needed and reapplies the manual interval, not the input tuning correction.
 
@@ -226,7 +236,7 @@ MIDI Learn and existing assignments remain available when the plug-in’s own Po
 
 Click the MIDI socket icon immediately left of Random. Blue outlines show eligible visible parameters; click one and move an absolute MIDI CC controller. The CC number appears at the bottom centre of its outline. Right-click a highlighted control to remove its mapping. Click the icon again to exit Learn; assignments work with the editor closed.
 
-Assignments are omni-channel, one CC per parameter and one parameter per CC; reassigning either replaces its previous mapping. Channel-mode CCs 120–127 are reserved. Mappings are saved independently of presets in `Transform_Data/Settings/MidiLearn.ini` and loaded by new instances. The host must deliver MIDI CC events to the plugin.
+Assignments are omni-channel, one CC per parameter and one parameter per CC; reassigning either replaces its previous mapping. Channel-mode CCs 120–127 are reserved. Mappings are stored only in the individual plug-in instance’s DAW project state, never in sound presets or a global file. New instances and projects saved without mappings start unassigned. The old global `MidiLearn.ini` is ignored and left untouched. The host must deliver MIDI CC events to the plugin.
 
 Controller updates are coalesced on the message thread (approximately 60 Hz), not sample-accurate. WAVEFORM and USER can also be learned: CC values select items across the available list, and the chosen pattern replaces the current steps. USER uses the naturally sorted saved sequence files; an empty list does nothing. Repeated CC values in the same item do not reload a pattern. Selection works with the editor closed; the display synchronises when opened. A single 7-bit CC can address at most 128 distinct choices.
 
@@ -237,8 +247,10 @@ The STEPS and GATE nudge arrow pairs can also be learned independently. Use abso
 The complete sequencer supports:
 
 - 32 steps and 16 drag-and-drop target slots, with individual enable and depth.
-- Host Sync or Played MIDI triggering; Loop, Bounce, Reverse, Played and Random directions.
-- Unipolar +, Bipolar and Unipolar - movement; Start/End, linked range, Attack, Release, Depth and Offset.
+- Host Sync or MIDI triggering; direction menu: Bounce, Loop, Once, Played, Random and Reverse. ONCE retriggers on each MIDI note-on and stops at the end of the selected range; modulation returns to its base values and the gate opens.
+- Unipolar +, Bipolar and Unipolar - movement; Start/End, linked range, Attack, Release, Depth and Offset. DEPTH and OFFSET are small bipolar knobs. DEPTH contracts toward neutral on the left and expands toward full scale on the right; returning to zero restores the stored shape without rewriting steps.
+- Scroll over a step to edit its value; the visible bar moves in the wheel direction in every polarity. Hover or edit to show its value in the information strip. Hold Shift before dragging or while scrolling a rotary, step or target depth for one-fifth sensitivity.
+- The green LED on the collapsed SEQ button controls the same parameter as the panel ON LED. Click the text to expand or collapse; HOST SYNC uses an orange LED.
 - Generated waveforms, saved user sequences, colour adjustments and animated controls. WAVEFORM and USER display the last selected item; use the mouse wheel to step through available choices. The first downwards/upwards wheel step from the placeholder selects the first/last item respectively.
 - Off, Short, Long and Rest gate states, independent gate lengths, nudging and randomisation.
 - Gate routing: Input, Effect, Output or Off.
@@ -261,7 +273,7 @@ For custom artwork, place `transform_background.jpg` in `Resources` before build
 
 Double-click `- Build.bat`. The script expects:
 
-- CMake at `_Projects\_Tools\cmake\_4.4.2\bin\cmake.exe`
+- CMake at `_Projects\_Tools\cmake\_4.5.1\bin\cmake.exe`
 - JUCE 9.0.4 at `_Projects\_Tools\JUCE\_9.0.4`
 - Visual Studio Community 2026 x64
 

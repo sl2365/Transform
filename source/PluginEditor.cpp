@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "SharedHeaderLayout.h"
 #include "MidiLearnIcon.h"
 #include <BinaryData.h>
 #include <algorithm>
@@ -486,10 +487,11 @@ public:
     public:
         StepGrid(TransformAudioProcessor& audioProcessor,
                  LookAndFeel& sharedLookAndFeelToUse,
-                 LookAndFeel& compactLookAndFeelToUse)
+                 LookAndFeel& compactLookAndFeelToUse,
+                 std::function<void(const juce::String&)> helpCallback)
             : processor(audioProcessor),
               sharedPopupLookAndFeel(sharedLookAndFeelToUse),
-              compactPopupLookAndFeel(compactLookAndFeelToUse)
+              compactPopupLookAndFeel(compactLookAndFeelToUse), stepHelp(std::move(helpCallback))
         {
             for (int step = 0; step < transform::sequencer::stepCount; ++step)
             {
@@ -508,8 +510,8 @@ public:
                 "sequencerAttack");
             release = processor.parameters.getRawParameterValue(
                 "sequencerRelease");
-            setMouseCursor(juce::MouseCursor::CrosshairCursor);
-            setTooltip("Click or drag vertically to set the sequencer steps");
+            setMouseCursor(juce::MouseCursor::NormalCursor);
+            setTooltip("Click or drag vertically to set the sequencer steps; scroll to adjust; hold Shift before dragging or scrolling for fine adjustment");
         }
 
         void setAccent(juce::Colour colour)
@@ -777,10 +779,24 @@ public:
                 return;
             }
             lastEditedCell = -1;
+            fineStepIndex = -1;
             editingGateRow = gateBounds().contains(event.position);
             if (editingGateRow)
             {
                 cycleGateMode(event.position);
+                return;
+            }
+            const auto graph = graphBounds();
+            if (event.mods.isShiftDown() && graph.contains(event.position))
+            {
+                const int step = stepAt(event.position, graph);
+                if (auto* parameter = steps[static_cast<std::size_t>(step)])
+                {
+                    fineStepIndex = step;
+                    fineStepAnchor = event.position;
+                    fineStepStart = parameter->convertFrom0to1(parameter->getValue());
+                    updateStepHelp(event.position);
+                }
                 return;
             }
             editAt(event.position);
@@ -790,13 +806,60 @@ public:
         {
             if (editingGateRow)
                 return;
+            if (fineStepIndex >= 0)
+            {
+                // Relative precision edit of the selected step, without an
+                // absolute jump on mouse-down or editing neighbouring steps.
+                const float height = juce::jmax(1.0f, graphBounds().getHeight());
+                const float direction = polarityMode == 2 ? -1.0f : 1.0f;
+                const float span = polarityMode == 1 ? 1.0f : 0.5f;
+                const float minimum = polarityMode == 1 ? 0.0f : 0.5f;
+                const float delta = direction * span * 0.2f
+                    * (fineStepAnchor.y - event.position.y) / height;
+                setParameterActualValue(steps[static_cast<std::size_t>(fineStepIndex)],
+                    juce::jlimit(minimum, 1.0f, fineStepStart + delta));
+                updateStepHelp(fineStepAnchor);
+                repaint();
+                return;
+            }
             editAt(event.position);
         }
 
         void mouseUp(const juce::MouseEvent&) override
         {
             lastEditedCell = -1;
+            fineStepIndex = -1;
             editingGateRow = false;
+        }
+
+        void mouseEnter(const juce::MouseEvent& event) override
+        {
+            updateStepHelp(event.position);
+        }
+
+        void mouseMove(const juce::MouseEvent& event) override
+        {
+            updateStepHelp(event.position);
+        }
+
+        void mouseWheelMove(const juce::MouseEvent& event,
+                            const juce::MouseWheelDetails& wheel) override
+        {
+            const auto graph = graphBounds();
+            if (! graph.contains(event.position) || wheel.deltaY == 0.0f)
+                return;
+            const int step = stepAt(event.position, graph);
+            auto* parameter = steps[static_cast<std::size_t>(step)];
+            if (parameter == nullptr) return;
+            const float minimum = polarityMode == 1 ? 0.0f : 0.5f;
+            // Wheel movement follows the visible bar edge in every polarity.
+            const float direction = polarityMode == 2 ? -1.0f : 1.0f;
+            const float delta = direction * (wheel.deltaY > 0.0f ? 1.0f : -1.0f)
+                * (event.mods.isShiftDown() ? 0.005f : 0.025f);
+            const float value = parameter->convertFrom0to1(parameter->getValue());
+            setParameterActualValue(parameter, juce::jlimit(minimum, 1.0f, value + delta));
+            updateStepHelp(event.position);
+            repaint();
         }
 
         void nudge(int direction)
@@ -814,6 +877,32 @@ public:
         std::function<void()> onSaveRequested;
 
     private:
+        static int stepAt(juce::Point<float> position, juce::Rectangle<float> graph)
+        {
+            return juce::jlimit(0, transform::sequencer::stepCount - 1,
+                static_cast<int>(std::floor((position.x - graph.getX()) / graph.getWidth()
+                    * transform::sequencer::stepCount)));
+        }
+
+        void updateStepHelp(juce::Point<float> position)
+        {
+            const auto graph = graphBounds();
+            juce::String description("Click or drag vertically to set the sequencer steps; scroll to adjust; hold Shift before dragging or scrolling for fine adjustment");
+            if (graph.contains(position))
+            {
+                const int step = stepAt(position, graph);
+                if (auto* parameter = steps[static_cast<std::size_t>(step)])
+                {
+                    const float canonical = parameter->convertFrom0to1(parameter->getValue());
+                    const float value = polarityMode == 1 ? (2.0f * canonical - 1.0f)
+                        : juce::jmax(0.0f, 2.0f * canonical - 1.0f) * (polarityMode == 2 ? -1.0f : 1.0f);
+                    description += " | Step " + juce::String(step + 1) + ": " + juce::String(value * 100.0f, 1) + "%";
+                }
+            }
+            setTooltip(description);
+            if (stepHelp != nullptr) stepHelp(parameterHelp("Steps", description));
+        }
+
         juce::Rectangle<float> graphBounds() const
         {
             const auto gate = gateBounds();
@@ -879,6 +968,7 @@ public:
             setParameterActualValue(steps[static_cast<size_t>(step)],
                                     canonical);
             lastEditedCell = step;
+            updateStepHelp(position);
             repaint();
         }
 
@@ -1052,6 +1142,7 @@ public:
         TransformAudioProcessor& processor;
         LookAndFeel& sharedPopupLookAndFeel;
         LookAndFeel& compactPopupLookAndFeel;
+        std::function<void(const juce::String&)> stepHelp;
         std::array<juce::RangedAudioParameter*,
                    transform::sequencer::stepCount> steps {};
         std::array<juce::RangedAudioParameter*,
@@ -1067,6 +1158,9 @@ public:
         juce::Colour accent { controlAccentColour };
         int polarityMode = 0;
         int lastEditedCell = -1;
+        int fineStepIndex = -1;
+        juce::Point<float> fineStepAnchor;
+        float fineStepStart = 0.5f;
         bool editingGateRow = false;
         inline static std::array<float,
                                  transform::sequencer::stepCount> clipboard {};
@@ -1350,6 +1444,7 @@ public:
                 {
                     dragStartDepth = depthForSlot(slot);
                     dragStartY = event.y;
+                    depthDragSensitivity = event.mods.isShiftDown() ? 600.0f : 120.0f;
                     draggedDepthParameter->beginChangeGesture();
                 }
             }
@@ -1366,12 +1461,10 @@ public:
             if (draggedDepthParameter == nullptr)
                 return;
 
-            const float sensitivity = event.mods.isShiftDown() ? 360.0f
-                                                                : 120.0f;
             const float depth = juce::jlimit(
                 0.0f, 1.0f,
                 dragStartDepth
-                    + static_cast<float>(dragStartY - event.y) / sensitivity);
+                    + static_cast<float>(dragStartY - event.y) / depthDragSensitivity);
             draggedDepthParameter->setValueNotifyingHost(
                 draggedDepthParameter->convertTo0to1(depth));
             setDepthTooltip(depth);
@@ -1494,7 +1587,7 @@ public:
                     const float depth = juce::jlimit(
                         0.0f, 1.0f,
                         parameter->convertFrom0to1(parameter->getValue())
-                            + wheel.deltaY * 0.12f);
+                            + wheel.deltaY * (event.mods.isShiftDown() ? 0.024f : 0.12f));
                     parameter->beginChangeGesture();
                     parameter->setValueNotifyingHost(
                         parameter->convertTo0to1(depth));
@@ -1644,6 +1737,7 @@ public:
         juce::RangedAudioParameter* draggedDepthParameter = nullptr;
         float dragStartDepth = 1.0f;
         int dragStartY = 0;
+        float depthDragSensitivity = 120.0f;
         bool dragOver = false;
         int firstVisibleRow = 0;
         static constexpr int rowHeight = 20;
@@ -1658,7 +1752,7 @@ public:
           backgroundImage(editorBackgroundImage),
           themeAmount(std::move(themeAmountProvider)),
           showHelp(std::move(helpCallback)),
-          grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel),
+          grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel, showHelp),
           targets(audioProcessor, showHelp)
     {
         setLookAndFeel(&sharedLookAndFeel);
@@ -1733,9 +1827,9 @@ public:
         for (auto* button : { &hostSync, &animateButton, &bipolarButton })
             button->getProperties().set("smallSequencerLed", true);
         hostSync.getProperties().set("activeColour",
-                                     tempoSyncLedColour.toString());
+                                     juce::Colour(0xffffad42).toString());
         enabledButton.getProperties().set("activeColour",
-                                          linkLedColour.toString());
+                                          powerLedColour.toString());
         bipolarButton.setClickingTogglesState(false);
         bipolarButton.setToggleState(true, juce::dontSendNotification);
         bipolarButton.getProperties().set("fixedLedCentreX", 9.0f);
@@ -1803,13 +1897,13 @@ public:
         startSlider.setTooltip("Set the first step in the playback range");
         rangeLinkButton.setTooltip("Link Start and End so the range moves without changing length");
         endSlider.setTooltip("Set the last step in the playback range");
-        directionBox.setTooltip("Choose the sequencer playback direction");
+        directionBox.setTooltip("Choose the sequencer playback direction; Once plays the range once per MIDI note-on.");
         colourSlider.setTooltip("Choose the hue used by the steps and assigned target labels");
         saturationSlider.setTooltip("Adjust the saturation of the sequencer colour");
         luminanceSlider.setTooltip("Adjust only the luminance of the sequencer steps");
         attackSlider.setTooltip("Smooth the rising edge between sequence steps");
         releaseSlider.setTooltip("Smooth the falling edge between sequence steps");
-        peakSlider.setTooltip("Shrink or expand the sequence shape; 0% leaves it unchanged");
+        peakSlider.setTooltip("Move all steps toward neutral or full scale; 0% restores the original curve");
         moveSlider.setTooltip("Offset the complete sequence up or down");
         nudgeLeft.setTooltip("Move the step values one position left");
         nudgeRight.setTooltip("Move the step values one position right");
@@ -1895,8 +1989,12 @@ public:
             syncSequenceSelectors();
         };
 
-        directionBox.addItemList(
-            { "Loop", "Bounce", "Reverse", "Played", "Random" }, 1);
+        directionBox.addItem("Bounce", 2);
+        directionBox.addItem("Loop", 1);
+        directionBox.addItem("Once", 6);
+        directionBox.addItem("Played", 4);
+        directionBox.addItem("Random", 5);
+        directionBox.addItem("Reverse", 3);
         for (auto* box : { &waveformBox, &userSequenceBox, &directionBox })
         {
             box->setJustificationType(juce::Justification::centred);
@@ -1915,9 +2013,8 @@ public:
         hostSync.getProperties().set("midiLearnId", "sequencerHostSync");
         enabledButton.getProperties().set("midiLearnId", "sequencerEnabled");
         rangeLinkButton.getProperties().set("midiLearnId", "sequencerRangeLink");
-        directionAttachment = std::make_unique<
-            juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-                processor.parameters, "sequencerDirection", directionBox);
+        directionAttachment = std::make_unique<dca::SortedChoiceAttachment>(
+            *processor.parameters.getParameter("sequencerDirection"), directionBox);
         hostSyncAttachment = std::make_unique<
             juce::AudioProcessorValueTreeState::ButtonAttachment>(
                 processor.parameters, "sequencerHostSync", hostSync);
@@ -2000,8 +2097,10 @@ public:
         configureKnob(longGateSlider, 0.65, 0.95, 0.01);
         shortGateSlider.setDoubleClickReturnValue(true, 0.50);
         longGateSlider.setDoubleClickReturnValue(true, 0.90);
-        configureVerticalSlider(peakSlider, -1.0, 1.0, 0.001);
-        configureVerticalSlider(moveSlider, -1.0, 1.0, 0.001);
+        configureKnob(peakSlider, -1.0, 1.0, 0.001);
+        configureKnob(moveSlider, -1.0, 1.0, 0.001);
+        peakSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
+        moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
         peakSlider.setScrollWheelEnabled(true);
         moveSlider.setScrollWheelEnabled(true);
         peakSlider.setCentreDetent(0.0, 0.03);
@@ -2106,12 +2205,22 @@ public:
                 0, 13, juce::roundToInt(value)))]);
         };
         peakSlider.textFromValueFunction = moveSlider.textFromValueFunction
-            = [](double value) { return juce::String(value * 100.0, 0) + "%"; };
+            = [](double value)
+            {
+                const auto percent = value * 100.0;
+                return std::abs(percent) < 0.05
+                    ? juce::String("0%")
+                    : juce::String(percent, 1) + "%";
+            };
+        peakSlider.valueFromTextFunction = moveSlider.valueFromTextFunction
+            = [](const juce::String& text) { return juce::jlimit(-1.0, 1.0, 0.01 * static_cast<double>(text.getFloatValue())); };
         shortGateSlider.textFromValueFunction
             = longGateSlider.textFromValueFunction
             = [](double value) { return juce::String(value * 100.0, 0) + "%"; };
         attackSlider.updateText();
         releaseSlider.updateText();
+        peakSlider.updateText();
+        moveSlider.updateText();
 
         grid.onSaveRequested = [this] { saveUserSequence(); };
         userSequenceBox.setTextWhenNothingSelected("USER");
@@ -2123,6 +2232,7 @@ public:
 
     ~SequencerPanel() override
     {
+        sequenceFileChooser.reset();
         removeMouseListener(this);
         setLookAndFeel(nullptr);
     }
@@ -2276,12 +2386,12 @@ public:
         bipolarButton.setBounds(56, 88, 84, 24);
         attackLabel.setBounds(16, 118, 68, 13);
         releaseLabel.setBounds(82, 118, 68, 13);
-        peakLabel.setBounds(149, 88, 64, 13);
-        moveLabel.setBounds(149, 156, 64, 13);
+        peakLabel.setBounds(149, 93, 64, 13);
+        moveLabel.setBounds(149, 161, 64, 13);
         attackSlider.setBounds(24, 131, 52, 49);
         releaseSlider.setBounds(90, 131, 52, 49);
-        peakSlider.setBounds(167, 102, 28, 58);
-        moveSlider.setBounds(167, 170, 28, 62);
+        peakSlider.setBounds(153, 107, 56, 40);
+        moveSlider.setBounds(153, 175, 56, 40);
         nudgeLeft.setBounds(27, 204, 20, 20);
         nudgeRight.setBounds(53, 204, 20, 20);
         gateNudgeLeft.setBounds(93, 204, 20, 20);
@@ -2429,17 +2539,6 @@ private:
             control->setAlpha(shouldEnable ? 1.0f : 0.48f);
         }
         repaint();
-    }
-
-    void configureVerticalSlider(juce::Slider& slider, double minimum,
-                                 double maximum, double interval)
-    {
-        slider.setSliderStyle(juce::Slider::LinearVertical);
-        slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        slider.setRange(minimum, maximum, interval);
-        slider.setMouseDragSensitivity(80);
-        slider.setColour(juce::Slider::rotarySliderFillColourId,
-                         knobIndicatorColour);
     }
 
     std::unique_ptr<SliderAttachment> makeSliderAttachment(
@@ -2672,8 +2771,7 @@ private:
         rangeLinkAttachment;
     std::unique_ptr<juce::ParameterAttachment> bipolarModeAttachment,
         negativeModeAttachment, gateModeAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
-        directionAttachment;
+    std::unique_ptr<dca::SortedChoiceAttachment> directionAttachment;
     std::unique_ptr<SliderAttachment> rateAttachment, startAttachment,
         endAttachment, attackAttachment, releaseAttachment, peakAttachment,
         moveAttachment, colourAttachment, saturationAttachment,
@@ -2778,6 +2876,15 @@ void TransformAudioProcessorEditor::ParameterDragLabel::paint(
     {
         graphics.drawFittedText("::", getLocalBounds(),
                                 juce::Justification::centred, 1, 0.72f);
+        return;
+    }
+
+    // GRAIN uses measured bounds for the complete glyph group. Never squeeze
+    // the native font to fit a narrow rotary column.
+    if (static_cast<bool>(getProperties().getWithDefault("unscaledGrainHeading", false)))
+    {
+        graphics.drawText(dragHandleRight ? caption + " ::" : ":: " + caption,
+                          getLocalBounds(), getJustificationType(), false);
         return;
     }
 
@@ -2888,7 +2995,12 @@ void TransformAudioProcessorEditor::LookAndFeel::drawRotarySlider(
     if (slider.getProperties().contains("animatedNormalised"))
         position = juce::jlimit(0.0f, 1.0f, static_cast<float>(
             slider.getProperties()["animatedNormalised"]));
-    const auto radius = static_cast<float>(juce::jmin(width, height)) * 0.40f + 2.0f;
+    const auto knobExtent = static_cast<float>(juce::jmin(width, height));
+    const auto standardRadius = knobExtent * 0.40f + 2.0f;
+    const auto radius = static_cast<bool>(slider.getProperties().getWithDefault(
+        "afterglowTopBarKnob", false))
+        ? juce::jmin(standardRadius, knobExtent * 0.5f - 2.0f)
+        : standardRadius;
     const auto centre = juce::Point<float>(static_cast<float>(x + width) * 0.5f,
                                            static_cast<float>(y + height) * 0.5f);
     const auto angle = startAngle + position * (endAngle - startAngle);
@@ -3084,9 +3196,12 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
         g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
         auto textBounds = button.getLocalBounds().reduced(4, 2);
         if (!static_cast<bool>(button.getProperties().getWithDefault("customTuneNote", false)))
-            textBounds.removeFromLeft(18);
-        g.drawFittedText(button.getButtonText(), textBounds,
-                         juce::Justification::centred, 1);
+        {
+            textBounds = button.getLocalBounds().withTrimmedLeft(17).withTrimmedRight(1).reduced(0, 2);
+            g.drawText(button.getButtonText(), textBounds, juce::Justification::centred, false);
+        }
+        else
+            g.drawFittedText(button.getButtonText(), textBounds, juce::Justification::centred, 1);
         return;
     }
 
@@ -3116,7 +3231,7 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
                    ? (active ? (yellowActive ? templateTheme::ink(*this, knobIndicatorColour).brighter(0.12f) : juce::Colours::white) : templateTheme::ink(*this, knobValueColour))
                    : templateTheme::ink(*this, knobLabelColour).darker(0.45f));
         // Keep the adjacent toolbar controls visually consistent in their off state.
-        g.setColour(!active && (randomIcon || midiIcon || standardTextButton)
+        g.setColour(!active && (randomIcon || standardTextButton)
                         ? templateTheme::ink(*this, knobLabelColour) : iconColour);
         if (mixLockIcon)
         {
@@ -3150,7 +3265,9 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
         {
             g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
             g.drawFittedText(button.getButtonText(),
-                             button.getLocalBounds().reduced(5, 2),
+                             (static_cast<bool>(button.getProperties().getWithDefault("hasSequencerPower", false))
+                                 ? button.getLocalBounds().withTrimmedLeft(16)
+                                 : button.getLocalBounds()).reduced(5, 2),
                              juce::Justification::centred, 1);
         }
         else if (rangeLinkIcon)
@@ -3278,9 +3395,13 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
     const bool centredLed = ledOnly || statusLedOnly;
     const bool modulePowerLed = static_cast<bool>(
         button.getProperties().getWithDefault("modulePowerLed", false));
-    const float diameter = modulePowerLed ? 9.0f : (centredLed
-                         ? juce::jmin(bounds.getWidth(), bounds.getHeight()) - 6.0f
-                         : dca::compactRadio::labelLedDiameter(button));
+    const float configuredLedDiameter = static_cast<float>(
+        button.getProperties().getWithDefault("ledDiameter", -1.0f));
+    const float diameter = configuredLedDiameter > 0.0f
+                         ? configuredLedDiameter
+                         : modulePowerLed ? 9.0f
+                         : (ledOnly || statusLedOnly) ? juce::jmin(bounds.getWidth(), bounds.getHeight()) - 6.0f
+                         : dca::compactRadio::labelLedDiameter(button);
     const bool harmonyRadio = static_cast<bool>(button.getProperties().getWithDefault("harmonyRadioStyle", false));
     const juce::Font toggleFont(sequencerLabelStyle
         ? juce::FontOptions(harmonyRadio ? 9.0f : 10.5f, juce::Font::bold)
@@ -3450,7 +3571,10 @@ TransformAudioProcessorEditor::LookAndFeel::getOptionsForComboBoxPopupMenu(
 class TransformAudioProcessorEditor::MidiLearnOverlay final : public juce::Component
 {
 public:
-    explicit MidiLearnOverlay(TransformAudioProcessorEditor& e) : editor(e) {}
+    explicit MidiLearnOverlay(TransformAudioProcessorEditor& e) : editor(e)
+    {
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+    }
     void refresh()
     {
         std::vector<Target> next;
@@ -3461,7 +3585,9 @@ public:
             auto b = getLocalArea(&component, local).toFloat();
             if (b.isEmpty()) return;
             for (auto& t : next)
-                if (t.id == id)
+                // The header SEQ LED and panel ON LED share one parameter,
+                // but must have separate hit areas and outlines.
+                if (t.id == id && id != "sequencerEnabled")
                 { t.bounds = t.bounds.getUnion(b); t.circle = false; return; }
             next.push_back({ id, b, circle, editor.processor.getMidiLearnCC(id), editor.processor.getArmedMidiLearn() == id });
         };
@@ -3496,12 +3622,31 @@ public:
         };
         scan(scan, editor.content);
         if (editor.sequencerOpen && editor.sequencerPanel != nullptr) editor.sequencerPanel->visitMidiDepths(add);
-        if (next != targets) { targets = std::move(next); repaint(); }
+        if (next != targets)
+        {
+            targets = std::move(next);
+            repaint();
+            updateMouseCursor();
+        }
     }
-    bool hitTest(int x, int y) override
+    bool hitTest(int, int) override
     {
-        return find(juce::Point<float>(static_cast<float>(x), static_cast<float>(y))) != nullptr;
+        // Receive mouse moves across the whole panel so underlying controls
+        // cannot show their own hand cursor outside a MIDI target.
+        return true;
     }
+    juce::MouseCursor getMouseCursor() override
+    {
+        // JUCE queries this when the mouse moves, including inside a single
+        // overlay component. Use the real local outline hit test, not a cached
+        // cursor state or the rectangular bounding box of a rotary.
+        return juce::MouseCursor(find(getMouseXYRelative().toFloat(), false) != nullptr
+            ? juce::MouseCursor::PointingHandCursor
+            : juce::MouseCursor::NormalCursor);
+    }
+    void mouseEnter(const juce::MouseEvent&) override { updateMouseCursor(); }
+    void mouseMove(const juce::MouseEvent&) override { updateMouseCursor(); }
+    void mouseDrag(const juce::MouseEvent&) override { updateMouseCursor(); }
     void mouseDown(const juce::MouseEvent& event) override
     {
         const auto* target = find(event.position);
@@ -3516,15 +3661,12 @@ public:
         {
             editor.processor.armMidiLearn(id);
             const auto* parameter = editor.processor.parameters.getParameter(id);
-            const auto targetName = parameter != nullptr ? parameter->getName(64)
-                : id == "sequencerWaveformAction" ? juce::String("WAVEFORM")
-                : id == "sequencerUserWaveformAction" ? juce::String("USER") : id;
             if (id == "sequencerStepNudge" || id == "sequencerGateNudge")
                 editor.information.setText("MIDI LEARN | Turn an absolute MIDI CC knob for "
                     + juce::String(id == "sequencerStepNudge" ? "STEPS" : "GATE") + " nudge.",
                     juce::dontSendNotification);
             else
-                editor.information.setText("MIDI LEARN | Move a MIDI controller for " + targetName + ".", juce::dontSendNotification);
+                editor.information.setText("MIDI LEARN | Move a MIDI controller for " + (parameter != nullptr ? parameter->getName(64) : (id == "sequencerWaveformAction" ? juce::String("WAVEFORM") : juce::String("USER"))) + ".", juce::dontSendNotification);
         }
         refresh();
     }
@@ -3560,10 +3702,26 @@ private:
         bool armed;
         bool operator==(const Target& t) const { return id == t.id && bounds == t.bounds && circle == t.circle && cc == t.cc && armed == t.armed; }
     };
-    const Target* find(juce::Point<float> point) const
+    const Target* find(juce::Point<float> point, bool includeBadge = true) const
     {
         for (auto it = targets.rbegin(); it != targets.rend(); ++it)
-            if (it->bounds.contains(point) || (it->cc >= 0 && juce::Rectangle<float>(22.0f, 12.0f).withCentre({ it->bounds.getCentreX(), it->bounds.getBottom() - 3.0f }).contains(point))) return &*it;
+        {
+            bool inside = it->bounds.contains(point);
+            if (inside && it->circle)
+            {
+                const auto centre = it->bounds.getCentre();
+                const auto dx = point.x - centre.x;
+                const auto dy = point.y - centre.y;
+                const auto radius = it->bounds.getWidth() * 0.5f;
+                inside = dx * dx + dy * dy <= radius * radius;
+            }
+            if (inside || (includeBadge && it->cc >= 0
+                && juce::Rectangle<float>(22.0f, 12.0f)
+                    .withCentre({ it->bounds.getCentreX(),
+                                  it->bounds.getBottom() - 3.0f })
+                    .contains(point)))
+                return &*it;
+        }
         return nullptr;
     }
     TransformAudioProcessorEditor& editor;
@@ -3579,10 +3737,14 @@ void TransformAudioProcessorEditor::setMidiLearnOpen(bool open)
     {
         midiLearnOverlay->setBounds(content.getLocalBounds());
         midiLearnOverlay->toFront(false);
+        // Keep the mode switch available above the full-panel overlay.
+        midiLearnButton.toFront(false);
         midiLearnOverlay->refresh();
         information.setText("MIDI LEARN | Click a highlighted control, then move a MIDI CC controller. Right-click to clear.", juce::dontSendNotification);
     }
     else processor.cancelMidiLearn();
+    // Refresh even if the pointer is stationary when entering/leaving Learn.
+    updateMouseCursor();
 }
 
 TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProcessor& p)
@@ -3639,6 +3801,14 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         "Blend dry and processed audio.");
     mixDial->slider.setCentreDetent(50.0, 2.0);
     mixDial->slider.setDoubleClickReturnValue(true, 50.0);
+    mixDial->slider.textFromValueFunction = [](double value)
+    {
+        const double signedValue = 2.0 * value - 100.0;
+        return juce::String(signedValue, 1) + "%";
+    };
+    mixDial->slider.valueFromTextFunction = [](const juce::String& text)
+    { return juce::jlimit(0.0, 100.0, 50.0 + 0.5 * static_cast<double>(text.getFloatValue())); };
+    mixDial->slider.updateText();
     outputDial = addDial(
         "output", "OUT",
         "Adjust the final output level. 0 dB is unity gain.");
@@ -3659,6 +3829,7 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     };
     themeDial->slider.setTextBoxStyle(
         juce::Slider::NoTextBox, false, 0, 0);
+    themeDial->slider.getProperties().set("afterglowTopBarKnob", true);
     themeDial->slider.onValueChange = [this]
     {
         information.setText(
@@ -3681,8 +3852,17 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     browserMixDial->label.setInterceptsMouseClicks(true, false);
     browserMixDial->slider.setTextBoxStyle(
         juce::Slider::NoTextBox, false, 0, 0);
+    browserMixDial->slider.getProperties().set("afterglowTopBarKnob", true);
     browserMixDial->slider.setCentreDetent(50.0, 2.0);
     browserMixDial->slider.setDoubleClickReturnValue(true, 50.0);
+    browserMixDial->slider.textFromValueFunction = [](double value)
+    {
+        const double signedValue = 2.0 * value - 100.0;
+        return juce::String(signedValue, 1) + "%";
+    };
+    browserMixDial->slider.valueFromTextFunction = [](const juce::String& text)
+    { return juce::jlimit(0.0, 100.0, 50.0 + 0.5 * static_cast<double>(text.getFloatValue())); };
+    browserMixDial->slider.updateText();
     browserMixDial->slider.setVisible(false);
     browserMixDial->label.setVisible(false);
 
@@ -3722,6 +3902,8 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     };
     tunerDisplay.setInterceptsMouseClicks(false, false);
     content.addAndMakeVisible(tunerDisplay);
+    grainDisplay.setInterceptsMouseClicks(false, false);
+    content.addAndMakeVisible(grainDisplay);
     pitchSemitonesDial = addDial("pitchSemitones", "PITCH", "Transpose the signal by up to two octaves in either direction.");
     pitchSemitonesDial->slider.setCentreDetent(0.0, 0.5);
     pitchSemitonesDial->slider.setDoubleClickReturnValue(true, 0.0);
@@ -3890,6 +4072,47 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     };
     freqDivisionDial->slider.setDoubleClickReturnValue(true, 3.0);
     freqDivisionDial->slider.updateText();
+    for (std::size_t i = 0; i < grainDials.size(); ++i)
+    {
+        if (i == 17) continue; // SYNC is the separate S LED, not a rotary.
+        const auto& grainParameter = transform::grain::info[i];
+        auto* dial = grainDials[i] = addDial(grainParameter.id, grainParameter.name, grainParameter.help);
+        dial->slider.setName(transform::grain::helpName(grainParameter));
+        dial->label.setName(transform::grain::helpName(grainParameter));
+        dial->label.getProperties().set("unscaledGrainHeading", true);
+        dial->slider.setDoubleClickReturnValue(true, grainParameter.initial);
+        if (grainParameter.low < 0 && grainParameter.high > 0) dial->slider.setCentreDetent(0.0, grainParameter.step * 2.0);
+        dial->slider.getProperties().set("compactHarmonyReadout", true);
+        dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 13);
+        dial->label.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    }
+    grainSyncButton.getProperties().set("midiLearnId", "grainSync");
+    grainSyncButton.getProperties().set("statusLedOnly", true);
+    grainSyncButton.getProperties().set("activeColour", juce::Colour(0xffffad42).toString());
+    grainSyncButton.setName(transform::grain::helpName(transform::grain::info[17]));
+    grainSyncButton.setTooltip(transform::grain::info[17].help);
+    grainSyncButton.setClickingTogglesState(true);
+    content.addAndMakeVisible(grainSyncButton);
+    grainSyncAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.parameters, "grainSync", grainSyncButton);
+    grainSyncButton.onClick = [this] { updateModuleStatus(); };
+    configureModuleLabel(grainSyncLabel, 10.5f, knobLabelColour, true);
+    grainSyncLabel.setText("S", juce::dontSendNotification);
+    grainSyncLabel.setName(transform::grain::helpName(transform::grain::info[17]));
+    grainSyncLabel.setBorderSize(juce::BorderSize<int>(0));
+    grainSyncLabel.setMinimumHorizontalScale(1.0f);
+    grainSyncLabel.setTooltip(transform::grain::info[17].help);
+    grainSyncLabel.setInterceptsMouseClicks(true, false);
+    grainDials[20]->slider.textFromValueFunction = [](double value)
+    {
+        return juce::String(transform::grain::divisionNames[static_cast<std::size_t>(juce::jlimit(1, transform::grain::divisionCount, juce::roundToInt(value)) - 1)]);
+    };
+    grainDials[20]->slider.valueFromTextFunction = [](const juce::String& text)
+    {
+        for (int i = 1; i <= transform::grain::divisionCount; ++i)
+            if (text.trim().equalsIgnoreCase(transform::grain::divisionNames[static_cast<std::size_t>(i - 1)])) return static_cast<double>(i);
+        return static_cast<double>(transform::grain::defaultDivision);
+    };
+    grainDials[20]->slider.updateText();
     freezeDials[0] = addDial("freezePitch", "PITCH", "Transpose captured audio, set the micro-loop pitch or tune shaker brightness.");
     freezeDials[1] = addDial("freezeSize", "SIZE", "Length of overlapping grains or decay of shaker collisions.");
     freezeDials[2] = addDial("freezePosition", "POSITION", "Scan from the newest to the oldest captured audio.");
@@ -4162,6 +4385,7 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     bypassButton.setName("Power");
     bypassButton.setTooltip("Switch Transform processing on or off");
     bypassButton.getProperties().set("ledOnly", true);
+    bypassButton.getProperties().set("ledDiameter", 24.0f);
     bypassButton.getProperties().set(
         "activeColour", powerLedColour.toString());
     content.addAndMakeVisible(bypassButton);
@@ -4380,6 +4604,17 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         setSequencerOpen(sequencerButton.getToggleState());
     };
     content.addAndMakeVisible(sequencerButton);
+    sequencerButton.getProperties().set("hasSequencerPower", true);
+    sequencerPowerButton.setName("Sequencer On");
+    sequencerPowerButton.setTooltip("Enable or disable sequencer modulation");
+    sequencerPowerButton.setClickingTogglesState(true);
+    sequencerPowerButton.getProperties().set("midiLearnId", "sequencerEnabled");
+    sequencerPowerButton.getProperties().set("statusLedOnly", true);
+    sequencerPowerButton.getProperties().set("ledDiameter", dca::compactRadio::smallSequencerDiameter);
+    sequencerPowerButton.getProperties().set("activeColour", powerLedColour.toString());
+    sequencerButton.addAndMakeVisible(sequencerPowerButton);
+    sequencerPowerAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor.parameters, "sequencerEnabled", sequencerPowerButton);
 
     midiLearnOverlay = std::make_unique<MidiLearnOverlay>(*this);
     content.addChildComponent(*midiLearnOverlay);
@@ -4518,9 +4753,28 @@ TransformAudioProcessorEditor::Dial* TransformAudioProcessorEditor::addDial(
         return pointer->parameterId;
     };
     if (attachToParameter) dial->slider.getProperties().set("midiLearnId", id);
-    dial->slider.setName(caption);
+    // Display captions can be compact; the information strip uses full names.
+    const juce::String shortName(caption);
+    const auto fullName = [&]() -> juce::String
+    {
+        if (shortName == "OUT") return "OUTPUT";
+        if (shortName == "INT") return "INTERVAL";
+        if (shortName == "MOD RATE") return "MODULATION RATE";
+        if (shortName == "MOD DEPTH") return "MODULATION DEPTH";
+        if (shortName == "FB LP") return "FEEDBACK LOW PASS";
+        if (shortName == "MOD IN") return "MODULATOR INPUT";
+        if (shortName == "CAR IN") return "CARRIER INPUT";
+        if (shortName == "COMP") return "COMPRESSION";
+        if (shortName == "THRESH") return "THRESHOLD";
+        if (shortName == "SAT") return "SATURATION";
+        if (shortName == "FREQ") return "FREQUENCY";
+        if (shortName == "HUMAN") return "HUMANISE";
+        if (shortName == "SUB") return "SUB OCTAVE";
+        return shortName;
+    }();
+    dial->slider.setName(fullName);
     dial->slider.setTooltip(description);
-    dial->label.setName(caption);
+    dial->label.setName(fullName);
     dial->label.setTooltip(description);
     dial->label.setJustificationType(juce::Justification::centredTop);
     dial->label.setInterceptsMouseClicks(true, false);
@@ -4627,15 +4881,17 @@ void TransformAudioProcessorEditor::randomiseSelectedModule()
             low = 0.0f;
             high = 1.0f;
         }
-        else if (id == "pitchFeedback" || id == "freqFeedback")
+        else if (id == "pitchFeedback" || id == "freqFeedback" || id == "grainFeedback")
             restrictTo(0.0f, 35.0f);
         else if (id.startsWith("harmony") && id.endsWith("Level"))
             restrictTo(5.0f, 20.0f);
         else if (id == "channelLow" || id == "channelMid"
                  || id == "channelHigh" || id == "channelPresence")
             restrictTo(-3.0f, 3.0f);
-        else if (id == "vocoderContour")
+        else if (id == "vocoderContour" || id == "grainGain")
             restrictTo(-4.0f, 4.0f);
+        else if (id == "grainMix")
+            restrictTo(-30.0f, 70.0f);
         else if (id == "deEssRange")
             restrictTo(0.0f, 12.0f);
         else if (id.endsWith("Blend"))
@@ -4831,6 +5087,19 @@ void TransformAudioProcessorEditor::updateModuleEditorVisibility()
     const bool isHarmony = selectedModule == static_cast<int>(transform::modules::Id::harmony);
     const bool isFreq = selectedModule == static_cast<int>(transform::modules::Id::freq);
     const bool isFreeze = selectedModule == static_cast<int>(transform::modules::Id::freeze);
+    const bool isGrain = selectedModule == static_cast<int>(transform::modules::Id::grain);
+    grainDisplay.setVisible(!presetBrowserOpen && isGrain);
+    const bool showGrain = !presetBrowserOpen && isGrain;
+    grainSyncButton.setVisible(showGrain);
+    grainSyncLabel.setVisible(showGrain);
+    for (std::size_t i = 0; i < grainDials.size(); ++i)
+        if (auto* dial = grainDials[i])
+        {
+            const bool visible = showGrain && (i != 1 || !grainSyncButton.getToggleState())
+                && (i != 20 || grainSyncButton.getToggleState());
+            dial->label.setVisible(visible);
+            dial->slider.setVisible(visible);
+        }
     const bool isMorph = selectedModule == static_cast<int>(transform::modules::Id::morph);
     const bool isVocoder = selectedModule == static_cast<int>(transform::modules::Id::vocoder);
     const bool isDeEss = selectedModule == static_cast<int>(transform::modules::Id::deEss);
@@ -4982,6 +5251,15 @@ void TransformAudioProcessorEditor::updateModuleStatus()
 {
     if (selectedModule == static_cast<int>(transform::modules::Id::tune))
         updateTunerDisplay();
+    if (selectedModule == static_cast<int>(transform::modules::Id::grain))
+    {
+        const bool visible = !presetBrowserOpen;
+        const bool sync = grainSyncButton.getToggleState();
+        grainDials[1]->label.setVisible(visible && !sync);
+        grainDials[1]->slider.setVisible(visible && !sync);
+        grainDials[20]->label.setVisible(visible && sync);
+        grainDials[20]->slider.setVisible(visible && sync);
+    }
     if (selectedModule == static_cast<int>(transform::modules::Id::freq))
     {
         const bool visible = !presetBrowserOpen;
@@ -6251,6 +6529,11 @@ void TransformAudioProcessorEditor::paint(juce::Graphics& g)
             drawControlPanel(18.0f, 98.0f, 406.0f, 134.0f);
             drawControlPanel(430.0f, 98.0f, 406.0f, 134.0f);
         }
+        else if (selectedModule == static_cast<int>(transform::modules::Id::grain))
+        {
+            drawControlPanel(18.0f, 98.0f, 150.0f, 134.0f);
+            drawControlPanel(174.0f, 98.0f, 662.0f, 134.0f);
+        }
         else if (selectedModule == static_cast<int>(transform::modules::Id::freeze))
         {
             drawControlPanel(18.0f, 98.0f, 116.0f, 134.0f);
@@ -6320,7 +6603,6 @@ void TransformAudioProcessorEditor::resized()
     placeDial(mixDial, 845, 67);
     placeDial(outputDial, 845, 154);
 
-    versionLabel.setBounds(designWidth - 57, 2, 50, 12);
     // Match the actual fitted drawable, not the full available logo space.
     const juce::Rectangle<float> logoArea(22.0f, 5.0f, 280.0f, 43.0f);
     const juce::RectanglePlacement placement(
@@ -6333,12 +6615,12 @@ void TransformAudioProcessorEditor::resized()
         logoHitArea.setBounds(logoArea.toNearestInt());
     for (int i = 0; i < static_cast<int>(transform::modules::count); ++i)
     {
-        const int x = 24 + (i * 812) / 9;
-        const int next = 24 + ((i + 1) * 812) / 9;
-        const int width = next - x - 6;
+        // 10 identical 76 px tabs, 5 px gaps, centred in the original 818 px panel.
+        const int x = 24 + i * 81;
+        const int width = 76;
         moduleTabs[static_cast<size_t>(i)].setBounds(x, 65, width, 24);
         // Coordinates are local to the tab button, not the editor.
-        modulePower[static_cast<size_t>(i)].setBounds(3, 3, 18, 18);
+        modulePower[static_cast<size_t>(i)].setBounds(2, 3, 16, 18);
     }
     tunerDisplay.setBounds(38, 99, 280, 91);
     tuneScaleLabel.setBounds(50, 199, 50, 20);
@@ -6409,6 +6691,49 @@ void TransformAudioProcessorEditor::resized()
     freqRelativeButton.setBounds(26, 196, 90, 20);
     freqRelativeDial->label.setBounds(freqDials[0]->label.getBounds());
     freqRelativeDial->slider.setBounds(freqDials[0]->slider.getBounds());
+    // Left activity display; two ten-column rows keep the original rotary height.
+    grainDisplay.setBounds(24, 103, 138, 124);
+    constexpr std::array<int, 20> grainOrder {{ 0, 1, 21, 2, 3, 8, 19, 14, 15, 12, 5, 11, 18, 6, 4, 9, 10, 13, 7, 16 }};
+    for (std::size_t i = 0; i < grainOrder.size(); ++i)
+    {
+        const int x = 180 + static_cast<int>(i % 10) * 65;
+        const int y = i < 10 ? compactTopY : compactBottomY;
+        auto* dial = grainDials[static_cast<std::size_t>(grainOrder[i])];
+        dial->label.setBounds(x, y, 65, 14);
+        dial->slider.setBounds(x, y + 14, 65, 44);
+    }
+    // Reserve the native glyph width plus breathing room, independently of
+    // the 65 px rotary cells. Short neighbours leave room for longer captions.
+    // Keep captions centred above their rotaries whenever spacing permits.
+    for (int row = 0; row < 2; ++row)
+    {
+        constexpr int leftEdge = 172, rightEdge = 836, gap = 2;
+        std::array<int, 10> lefts {}, widths {};
+        for (int column = 0; column < 10; ++column)
+        {
+            auto& label = grainDials[static_cast<std::size_t>(grainOrder[static_cast<std::size_t>(row * 10 + column)])]->label;
+            const auto font = label.getFont();
+            const auto marker = juce::GlyphArrangement::getStringWidth(font, ":: ");
+            widths[static_cast<std::size_t>(column)] = static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(font, ":: " + label.getText()))) + 4;
+            const int centre = label.getBounds().getCentreX();
+            const int preferred = juce::roundToInt(centre - marker * 0.5f - widths[static_cast<std::size_t>(column)] * 0.5f);
+            const int minimum = column == 0 ? leftEdge : lefts[static_cast<std::size_t>(column - 1)] + widths[static_cast<std::size_t>(column - 1)] + gap;
+            lefts[static_cast<std::size_t>(column)] = juce::jmax(preferred, minimum);
+        }
+        for (int column = 9; column >= 0; --column)
+        {
+            const auto c = static_cast<std::size_t>(column);
+            const int limit = column == 9 ? rightEdge : lefts[c + 1] - gap;
+            lefts[c] = juce::jmin(lefts[c], limit - widths[c]);
+            auto& label = grainDials[static_cast<std::size_t>(grainOrder[static_cast<std::size_t>(row * 10 + column)])]->label;
+            label.setBounds(lefts[c], label.getY(), widths[c], label.getHeight());
+        }
+    }
+    grainDials[20]->label.setBounds(grainDials[1]->label.getBounds());
+    grainDials[20]->slider.setBounds(grainDials[1]->slider.getBounds());
+    const auto densityBounds = grainDials[1]->slider.getBounds();
+    grainSyncLabel.setBounds(densityBounds.getRight() - 15, densityBounds.getY(), 16, 13);
+    grainSyncButton.setBounds(densityBounds.getRight() - 14, densityBounds.getY() + 12, 14, 14);
     constexpr std::array<int, 12> freezeOrder {{ 0, 8, 1, 2, 3, 4, 5, 6, 9, 10, 11, 7 }};
     for (std::size_t i = 0; i < freezeOrder.size(); ++i)
     {
@@ -6484,38 +6809,30 @@ void TransformAudioProcessorEditor::resized()
     for (std::size_t i = 0; i < deEssMonitorButtons.size(); ++i)
         deEssMonitorButtons[i].setBounds(modeRadioBounds.getX(), 188 + static_cast<int>(i) * 17,
                                          modeRadioBounds.getWidth(), 17);
-    currentPresetLabel.setBounds(614, 13, 94, 26);
-    previousPresetButton.setBounds(708, 13, 21, 26);
-    nextPresetButton.setBounds(729, 13, 21, 26);
-    presetBrowserButton.setBounds(756, 13, 26, 26);
-    componentThemeButton.setBounds(788, 13, 26, 26);
-    if (themeDial != nullptr)
-    {
-        themeDial->label.setBounds(designWidth - 118, 2, 58, 12);
-        themeDial->slider.setBounds(designWidth - 104, 16, 30, 30);
-    }
-    if (browserMixDial != nullptr)
-    {
-        browserMixDial->label.setBounds(designWidth - 118, 2, 58, 12);
-        browserMixDial->slider.setBounds(designWidth - 104, 16, 30, 30);
-    }
+    dca::sharedHeader::layout(currentPresetLabel, previousPresetButton,
+        nextPresetButton, presetBrowserButton, componentThemeButton,
+        bypassButton, versionLabel,
+        themeDial != nullptr ? &themeDial->label : nullptr,
+        themeDial != nullptr ? &themeDial->slider : nullptr,
+        browserMixDial != nullptr ? &browserMixDial->label : nullptr,
+        browserMixDial != nullptr ? &browserMixDial->slider : nullptr);
     mixLockButton.setBounds(891, 66, 14, 14);
-    bypassButton.setBounds(designWidth - 47, 16, 30, 30);
 
     presetFolderLabel.setBounds(28, 66, 252, 14);
-    presetListLabel.setBounds(298, 66, 560, 14);
+    presetListLabel.setBounds(298, 66, 544, 14);
     presetFolderTree.setBounds(26, 82, 256, 168);
-    presetList.setBounds(296, 82, 564, 168);
+    presetList.setBounds(296, 82, 548, 168);
     presetSaveButton.setBounds(870, 85, 26, 26);
     presetSaveAsButton.setBounds(870, 130, 26, 26);
     presetOpenFolderButton.setBounds(870, 175, 26, 26);
 
-    information.setBounds(25, 236, 670, 28);
-    midiLearnButton.setBounds(800, 236, 26, 26);
-    randomButton.setBounds(836, 236, 26, 26);
-    sequencerButton.setBounds(presetBrowserOpen ? 865 : 872,
+    information.setBounds(25, 236, 676, 28);
+    midiLearnButton.setBounds(790, 236, 26, 26);
+    randomButton.setBounds(826, 236, 26, 26);
+    sequencerButton.setBounds(presetBrowserOpen ? 855 : 862,
                               presetBrowserOpen ? 220 : 236,
-                              36, 26);
+                              46, 26);
+    sequencerPowerButton.setBounds(2, 3, 16, 20);
     if (sequencerPanel != nullptr)
         sequencerPanel->setBounds(
             8, collapsedDesignHeight, designWidth - 16,
@@ -6570,8 +6887,98 @@ void TransformAudioProcessorEditor::ReductionMeter::paint(juce::Graphics& g)
         getWidth() - sideWidth + gap, 0, sideWidth - gap, getHeight(), juce::Justification::centredLeft);
 }
 
+void TransformAudioProcessorEditor::GrainDisplay::tick(TransformAudioProcessor& owner)
+{
+    const int previousActive = frame.activeCount;
+    const bool hadMarks = visibleFrame.count != 0;
+    if (owner.readGrainActivity(frame))
+    {
+        staleTicks = 0;
+        if (frame.count > 0)
+        {
+            visibleFrame = frame;
+            holdTicks = 12;
+        }
+        else if (holdTicks > 0 && --holdTicks == 0)
+            visibleFrame.count = 0;
+    }
+    else if (staleTicks < 10 && ++staleTicks == 10)
+    {
+        frame.activeCount = 0;
+        visibleFrame.count = 0;
+        holdTicks = 0;
+    }
+    if (hadMarks || visibleFrame.count != 0 || previousActive != frame.activeCount) repaint();
+    owner.requestGrainActivity();
+}
+
+void TransformAudioProcessorEditor::GrainDisplay::paint(juce::Graphics& g)
+{
+    const auto text = templateTheme::ink(*this, knobLabelColour);
+    const auto grid = templateTheme::ink(*this, knobTrackColour);
+    const auto forward = templateTheme::ink(*this, knobIndicatorColour);
+    const auto reverse = templateTheme::ink(*this, linkLedColour);
+    g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+    g.setColour(text);
+    g.drawText("GRAIN ACTIVITY", 0, 0, getWidth(), 12, juce::Justification::centred);
+    const juce::Rectangle<float> plot(21.0f, 17.0f, static_cast<float>(getWidth() - 25), 76.0f);
+    // Fixed logarithmic history: expands the recent region without hiding
+    // older grains or making the grid jump when a new grain arrives.
+    const auto historyX = [&plot](float ms)
+    {
+        return plot.getRight() - plot.getWidth() * std::log1p(juce::jlimit(0.0f, 12000.0f, ms) / 100.0f) / std::log1p(120.0f);
+    };
+    g.setFont(juce::Font(juce::FontOptions(8.0f)));
+    for (int st : {-48, -24, 0, 24, 48})
+    {
+        const float y = plot.getCentreY() - st * plot.getHeight() / 96.0f;
+        g.setColour(grid.withAlpha(st == 0 ? 1.0f : 0.55f));
+        g.drawHorizontalLine(juce::roundToInt(y), plot.getX(), plot.getRight());
+        g.setColour(text);
+        g.drawText(juce::String(st), 0, juce::roundToInt(y) - 5, 18, 10, juce::Justification::centredRight);
+    }
+    for (float ms : {0.0f, 100.0f, 1000.0f, 12000.0f})
+    {
+        g.setColour(grid.withAlpha(0.55f));
+        g.drawVerticalLine(juce::roundToInt(historyX(ms)), plot.getY(), plot.getBottom());
+    }
+    g.saveState();
+    g.reduceClipRegion(plot.getSmallestIntegerContainer());
+    for (int i = 0; i < visibleFrame.count; ++i)
+    {
+        const auto& grain = visibleFrame.grains[static_cast<std::size_t>(i)];
+        const float width = juce::jlimit(8.0f, 32.0f, grain.lengthMs * 0.064f);
+        const float x = juce::jlimit(plot.getX() + width * 0.5f, plot.getRight() - width * 0.5f, historyX(grain.delayMs));
+        const float y = juce::jlimit(plot.getY() + 7.0f, plot.getBottom() - 4.0f, plot.getCentreY() - grain.pitch * plot.getHeight() / 96.0f);
+        const auto colour = grain.reverse > 0.5f ? reverse : forward;
+        juce::Path envelope;
+        for (int j = 0; j <= 12; ++j)
+        {
+            const float t = j / 12.0f;
+            const float h = (j == 0 || j == 12) ? 0.0f : std::pow(std::max(0.0f, std::sin(3.14159265f * t)), std::pow(10.0f, 1.0f - 2.0f * grain.shape));
+            const float px = x - width * 0.5f + width * t;
+            if (j == 0) envelope.startNewSubPath(px, y + 3.0f);
+            else envelope.lineTo(px, y + 3.0f - h * 7.0f);
+        }
+        envelope.closeSubPath();
+        g.setColour(colour.withAlpha((0.35f + 0.55f * juce::jlimit(0.0f, 1.0f, grain.amplitude)) * (0.45f + 0.55f * holdTicks / 12.0f)));
+        g.fillPath(envelope);
+        g.setColour(colour.withAlpha(0.5f + 0.5f * holdTicks / 12.0f));
+        g.strokePath(envelope, juce::PathStrokeType(1.0f));
+    }
+    g.restoreState();
+    g.setColour(text);
+    g.drawText("12 s", 21, 94, 24, 10, juce::Justification::centredLeft);
+    g.drawText("1 s", juce::roundToInt(historyX(1000.0f)) - 10, 94, 20, 10, juce::Justification::centred);
+    g.drawText("Now", getWidth() - 35, 94, 31, 10, juce::Justification::centredRight);
+    g.setColour(forward); g.drawText("FWD", 4, 111, 27, 11, juce::Justification::centredLeft);
+    g.setColour(reverse); g.drawText("REV", 34, 111, 27, 11, juce::Justification::centredLeft);
+    g.setColour(text); g.drawText(juce::String(frame.activeCount) + " ACTIVE", 62, 111, getWidth() - 65, 11, juce::Justification::centredRight);
+}
+
 void TransformAudioProcessorEditor::timerCallback()
 {
+    if (grainDisplay.isShowing()) grainDisplay.tick(processor);
     if (componentThemeEditor != nullptr) componentThemeEditor->setExternalDialogActive(presetChooserActive || presetOverwriteWindow != nullptr || presetDeleteWindow != nullptr || presetFolderNameWindow != nullptr || (sequencerPanel != nullptr && sequencerPanel->isSequenceChooserActive()));
     if (midiLearnOverlay != nullptr && midiLearnOverlay->isVisible()) midiLearnOverlay->refresh();
     if (deEssMeter.isVisible()) deEssMeter.setReduction(processor.getDeEssReductionDb());

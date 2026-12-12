@@ -1,6 +1,49 @@
 # Transform Changelog
 
-## 1.44.2 — Shared theme, zoom and sequencer interface consistency — 8 December 2026
+## 1.47.5 — GRAIN sync heading, triplets and full help names — 12 December 2026
+
+- Give the S heading explicit padding-free bounds and disable horizontal compression. Measure full GRAIN captions including their drag marker and reserve sufficient space at native font size.
+- Add all six triplet DENSITY divisions interleaved with the existing straight divisions; retain the quarter-note default and separate free rate. Update host and editor text conversion and schema to 9 without migration.
+- Use full parameter names in knob/label help, including POSITION, FEEDBACK, LOW CUT, HIGH CUT, variation names and DENSITY SYNC; expand abbreviated rotary help names elsewhere without changing their visible captions.
+
+## 1.47.4 — GRAIN density sync and glide — 12 December 2026
+
+- Replace the SYNC rotary with an 8 px orange S LED beside DENSITY; retain separate saved free-rate and clock-division settings, with the existing six divisions.
+- Add bipolar GLIDE (-24 to 24 st) above SNAP. Bend pitch during each new grain using bounded source history and a cached rate multiplier; zero retains the previous constant-pitch processing.
+- Append density division and GLIDE sequencer targets 137–138; sync remains target 134 as a boolean. Increment development schema to 8 without migration. Keep the display, other control pairs and unrelated modules unchanged.
+
+## 1.47.3 — GRAIN activity visibility and paired layout — 12 December 2026
+
+- Retain actual short-grain onsets between requested snapshots and briefly hold visible grain marks; show the true active count separately. Expand recent history with a fixed logarithmic axis and clearer minimum mark sizes. No audio processing changes.
+- Shorten POS, FDBK, LO CUT and HI CUT labels; arrange all twenty controls in vertical functional pairs without changing dimensions or IDs.
+
+## 1.47.2 — GRAIN activity and expanded controls — 12 December 2026
+
+- Add a left-hand theme-responsive live grain display fed by requested lock-free audio-block snapshots.
+- Add host-tempo onset rate SYNC, interval SNAP and stereo PAN, with neutral defaults and appended targets 134–136.
+- Use two ten-column compact rows without changing rotary heights, existing label fonts or module tabs. Increment development state schema to 7.
+- Defer other proposed controls rather than overcrowding the existing panel.
+
+## 1.47.1 — Compiler warning fix — 12 December 2026
+
+- Rename the local GRAIN parameter descriptor to avoid shadowing the editor constructor parameter (MSVC C4457). No functional changes.
+
+## 1.47.0 — GRAIN granular resynthesis — 12 December 2026
+
+- Added independent continuous granular resynthesis module after FREEZE, with 17 saved, automatable controls and sequencer targets 117–133.
+- Retained the single-row module bar, ten equal 76 px tabs, 5 px gaps, original fonts and power LED dimensions; draw module text without font fitting.
+- Added bounded grain scheduling, multirate anti-alias filtering and cached windowed-sinc playback, randomisation, envelopes, stereo distribution, feedback, filtering, gain and smoothed dry/wet mixing.
+- Incremented development state schema to 6; no migration from obsolete development states. Existing module DSP unchanged.
+
+## 1.46.0 — Template v0.1.57 sequencer and MIDI consistency — 12 December 2026
+
+- Port Template’s positive DEPTH expansion, small bipolar DEPTH/OFFSET rotaries and exact 68 px spacing; centre reads 0%. Add live step value help, arrow cursor, scrolling and Shift precision in all three polarity modes.
+- Add note-triggered ONCE direction, with sorted display choices and non-wrapping playback/gate; retain Transform’s 116 targets and existing module routing.
+- Use signed MIX display, shared header placement, preset browser geometry and 46 px SEQ button with independent green 8 px power LED; panel ON is green and HOST SYNC orange. Match MIDI Map active/inactive icon colours to the preset icon.
+- Save MIDI Learn assignments in individual DAW instance state only. Ignore legacy global mapping files, isolate presets, notify the host on changes and retain lock-free audio capture. Use the shared outline-based MIDI Learn cursor.
+- Use CMake 4.5.1 at the shared tools location. Retain JUCE 9.0.4, Transform-specific module DSP and Resources. Windows build and DAW checks outstanding.
+
+## 1.45.0 — Shared theme, zoom and sequencer interface consistency — 8 December 2026
 
 - Port Template v0.1.41 Theme Editor verbatim: XML-only themes, recursive Load menu, associated-file Save confirmation, scaled floating window and editable hex preview.
 - Match Template zoom popup header sizing, native typography, row geometry and current zoom display; retain Transform palette and instance/default zoom storage.

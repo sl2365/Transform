@@ -66,7 +66,6 @@ TransformAudioProcessor::TransformAudioProcessor()
     refreshUserSequences();
     for (auto& event : midiIncoming) event.store(0, std::memory_order_relaxed);
     for (auto& first : midiFirstValue) first.store(0, std::memory_order_relaxed);
-    loadMidiMappings();
     updateMidiCapture();
 }
 
@@ -76,35 +75,75 @@ TransformAudioProcessor::~TransformAudioProcessor()
     stopTimer();
 }
 
-void TransformAudioProcessor::loadMidiMappings()
+namespace
 {
-    const auto file = getSettingsDirectory().getChildFile("MidiLearn.ini");
-    juce::StringArray lines;
-    lines.addLines(file.loadFileAsString());
-    for (const auto& line : lines)
-    {
-        const auto id = line.upToFirstOccurrenceOf("=", false, false).trim();
-        const auto ccText = line.fromFirstOccurrenceOf("=", false, false).trim();
-        if (id.isEmpty() || ccText.isEmpty() || !ccText.containsOnly("0123456789")
-            || !isMidiLearnTarget(id)) continue;
-        const int cc = ccText.getIntValue();
-        if (cc < 0 || cc >= midiCCCount) continue;
-        for (auto& mapped : midiMapping) if (mapped == id) mapped.clear();
-        midiMapping[static_cast<std::size_t>(cc)] = id;
-    }
+bool isSequencerNudge(const juce::String& id)
+{
+    return id == "sequencerStepNudge" || id == "sequencerGateNudge";
+}
 }
 
-void TransformAudioProcessor::saveMidiMappings() const
+void TransformAudioProcessor::writeMidiMappingsToState(juce::ValueTree& state) const
 {
-    juce::String text = "[MidiLearn]\n";
+    const juce::ScopedLock lock(midiStateLock);
+    // Only the DAW state copy receives this child; it never enters APVTS.
+    juce::ValueTree mappings { "MidiLearnMappings" };
     for (int cc = 0; cc < midiCCCount; ++cc)
-        if (midiMapping[static_cast<std::size_t>(cc)].isNotEmpty())
-            text += midiMapping[static_cast<std::size_t>(cc)] + "=" + juce::String(cc) + "\n";
-    getSettingsDirectory().getChildFile("MidiLearn.ini").replaceWithText(text);
+    {
+        const auto& id = midiMapping[static_cast<std::size_t>(cc)];
+        if (id.isEmpty()) continue;
+        juce::ValueTree entry { "Mapping" };
+        entry.setProperty("cc", cc, nullptr);
+        entry.setProperty("target", id, nullptr);
+        mappings.appendChild(entry, nullptr);
+    }
+    state.appendChild(mappings, nullptr);
+}
+
+void TransformAudioProcessor::restoreMidiMappingsFromState(juce::ValueTree& state)
+{
+    const juce::ScopedLock lock(midiStateLock);
+    const auto mappings = state.getChildWithName("MidiLearnMappings");
+    // Replace, never merge. A project saved before this feature has no map.
+    midiMapping.fill(juce::String());
+    if (mappings.isValid())
+    {
+        for (int i = 0; i < mappings.getNumChildren(); ++i)
+        {
+            const auto entry = mappings.getChild(i);
+            if (!entry.hasType("Mapping")) continue;
+            const auto id = entry.getProperty("target").toString();
+            const auto ccText = entry.getProperty("cc").toString();
+            if (id.isEmpty() || !isMidiLearnTarget(id) || ccText.isEmpty()
+                || ccText.length() > 3 || !ccText.containsOnly("0123456789")) continue;
+            const int cc = ccText.getIntValue();
+            if (cc < 0 || cc >= midiCCCount) continue;
+            for (auto& mapped : midiMapping) if (mapped == id) mapped.clear();
+            midiMapping[static_cast<std::size_t>(cc)] = id;
+        }
+    }
+    // Strip all instance-only children before replacing the parameter tree.
+    for (int i = state.getNumChildren(); --i >= 0;)
+        if (state.getChild(i).hasType("MidiLearnMappings"))
+            state.removeChild(i, nullptr);
+    midiArmedId.clear();
+    midiArmAfter = 0;
+    midiLastDrained = 0;
+    midiConsumed.fill(0);
+    midiCaptureGeneration.fetch_add(1, std::memory_order_release);
+    updateMidiCapture();
+}
+
+void TransformAudioProcessor::notifyMidiMappingChanged()
+{
+    // Mapping edits are non-parameter project changes, even when the learned
+    // control value itself does not change. Let the host mark its state dirty.
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
 }
 
 int TransformAudioProcessor::getMidiLearnCC(const juce::String& id) const
 {
+    const juce::ScopedLock lock(midiStateLock);
     if (id.isEmpty()) return -1;
     for (int cc = 0; cc < midiCCCount; ++cc)
         if (midiMapping[static_cast<std::size_t>(cc)] == id) return cc;
@@ -122,6 +161,7 @@ void TransformAudioProcessor::updateMidiCapture()
 
 void TransformAudioProcessor::armMidiLearn(const juce::String& id)
 {
+    const juce::ScopedLock lock(midiStateLock);
     if (!isMidiLearnTarget(id)) return;
     midiArmAfter = midiLatest.load(std::memory_order_acquire) >> 14;
     midiArmedId = id;
@@ -130,33 +170,41 @@ void TransformAudioProcessor::armMidiLearn(const juce::String& id)
 
 void TransformAudioProcessor::cancelMidiLearn()
 {
+    const juce::ScopedLock lock(midiStateLock);
     midiArmedId.clear();
     updateMidiCapture();
 }
 
 void TransformAudioProcessor::clearMidiLearn(const juce::String& id)
 {
-    if (midiArmedId == id) midiArmedId.clear();
-    const int cc = getMidiLearnCC(id);
-    if (cc >= 0)
+    bool changed = false;
     {
-        midiMapping[static_cast<std::size_t>(cc)].clear();
-        saveMidiMappings();
+        const juce::ScopedLock lock(midiStateLock);
+        if (midiArmedId == id) midiArmedId.clear();
+        const int cc = getMidiLearnCC(id);
+        if (cc >= 0)
+        {
+            midiMapping[static_cast<std::size_t>(cc)].clear();
+            changed = true;
+        }
+        updateMidiCapture();
     }
-    updateMidiCapture();
-}
-
-namespace
-{
-bool isSequencerNudge(const juce::String& id)
-{
-    return id == "sequencerStepNudge" || id == "sequencerGateNudge";
-}
+    if (changed) notifyMidiMappingChanged();
 }
 
 void TransformAudioProcessor::captureMidiCC(const juce::MidiBuffer& midi) noexcept
 {
     if (!midiCaptureEnabled.load(std::memory_order_acquire)) return;
+    const auto generation = midiCaptureGeneration.load(std::memory_order_acquire);
+    if (midiCaptureAcknowledged.load(std::memory_order_relaxed) != generation)
+    {
+        // Only the producer resets its own mailboxes. Preserve the monotonic
+        // serial so arming during a state restore also remains well defined.
+        for (auto& event : midiIncoming) event.store(0, std::memory_order_relaxed);
+        for (auto& first : midiFirstValue) first.store(0, std::memory_order_relaxed);
+        midiLatest.store(0, std::memory_order_relaxed);
+        midiCaptureAcknowledged.store(generation, std::memory_order_release);
+    }
     for (const auto event : midi)
     {
         if (event.numBytes != 3 || (event.data[0] & 0xf0) != 0xb0) continue;
@@ -175,58 +223,61 @@ void TransformAudioProcessor::captureMidiCC(const juce::MidiBuffer& midi) noexce
 
 void TransformAudioProcessor::timerCallback()
 {
-    const auto latest = midiLatest.load(std::memory_order_acquire);
-    if (latest == midiLastDrained) return;
-    midiLastDrained = latest;
-    if (midiArmedId.isNotEmpty() && (latest >> 14) > midiArmAfter)
+    bool mappingChanged = false;
     {
-        const auto cc = static_cast<std::size_t>((latest >> 7) & 0x7f);
-        if (cc < midiMapping.size())
+        const juce::ScopedLock lock(midiStateLock);
+        if (midiCaptureAcknowledged.load(std::memory_order_acquire)
+            != midiCaptureGeneration.load(std::memory_order_acquire)) return;
+        const auto latest = midiLatest.load(std::memory_order_acquire);
+        if (latest == midiLastDrained) return;
+        midiLastDrained = latest;
+        if (midiArmedId.isNotEmpty() && (latest >> 14) > midiArmAfter)
         {
-            for (std::size_t i = 0; i < midiMapping.size(); ++i)
+            const auto cc = static_cast<std::size_t>((latest >> 7) & 0x7f);
+            if (cc < midiMapping.size())
             {
-                if (midiMapping[i] != midiArmedId) continue;
-                midiMapping[i].clear();
+                for (std::size_t i = 0; i < midiMapping.size(); ++i)
+                {
+                    if (midiMapping[i] != midiArmedId) continue;
+                    midiMapping[i].clear();
+                }
+                mappingChanged = true;
+                midiMapping[cc] = midiArmedId;
+                midiArmedId.clear();
+                // The learning gesture sets the starting position without moving
+                // the pattern. Subsequent messages use their exact signed change.
+                if (isSequencerNudge(midiMapping[cc]))
+                    midiConsumed[cc] = latest;
+                else
+                    // Preserve the existing behaviour for absolute controls.
+                    applyMidiLearnValue(midiMapping[cc], static_cast<int>(latest & 0x7f));
             }
-            midiMapping[cc] = midiArmedId;
-            midiArmedId.clear();
-            saveMidiMappings();
-            // The learning gesture sets the starting position without moving
-            // the pattern. Subsequent messages use their exact signed change.
+        }
+        for (std::size_t cc = 0; cc < midiIncoming.size(); ++cc)
+        {
+            const auto event = midiIncoming[cc].load(std::memory_order_acquire);
+            const auto previous = midiConsumed[cc];
+            if (event == previous) continue;
+            midiConsumed[cc] = event;
             if (isSequencerNudge(midiMapping[cc]))
-                midiConsumed[cc] = latest;
-            else
-                // Preserve the existing behaviour for absolute controls.
             {
-                applyMidiLearnValue(midiMapping[cc], static_cast<int>(latest & 0x7f));
-                midiConsumed[cc] = latest; // Preserve Transform's single application of the learning event.
+                // Absolute differences telescope: intermediate positions can be
+                // coalesced without losing any net circular displacement.
+                const int before = previous == 0
+                    ? midiFirstValue[cc].load(std::memory_order_relaxed)
+                    : static_cast<int>(previous & 0x7f);
+                const int shift = dca::interfaceState::absoluteNudgeDelta(
+                    before, static_cast<int>(event & 0x7f));
+                if (shift != 0)
+                    nudgeSequencerPattern(midiMapping[cc] == "sequencerGateNudge", shift);
+                continue;
             }
+            if (midiMapping[cc].isEmpty()) continue;
+            applyMidiLearnValue(midiMapping[cc], static_cast<int>(event & 0x7f));
         }
     }
-    for (std::size_t cc = 0; cc < midiIncoming.size(); ++cc)
-    {
-        const auto event = midiIncoming[cc].load(std::memory_order_acquire);
-        const auto previous = midiConsumed[cc];
-        if (event == previous) continue;
-        midiConsumed[cc] = event;
-        if (isSequencerNudge(midiMapping[cc]))
-        {
-            // Absolute differences telescope: intermediate positions can be
-            // coalesced without losing any net circular displacement.
-            const int before = previous == 0
-                ? midiFirstValue[cc].load(std::memory_order_relaxed)
-                : static_cast<int>(previous & 0x7f);
-            const int shift = dca::interfaceState::absoluteNudgeDelta(
-                before, static_cast<int>(event & 0x7f));
-            if (shift != 0)
-                nudgeSequencerPattern(midiMapping[cc] == "sequencerGateNudge", shift);
-            continue;
-        }
-        if (midiMapping[cc].isEmpty()) continue;
-        applyMidiLearnValue(midiMapping[cc], static_cast<int>(event & 0x7f));
-    }
+    if (mappingChanged) notifyMidiMappingChanged();
 }
-
 bool TransformAudioProcessor::isMidiLearnTarget(const juce::String& id) const
 {
     for (const auto* colourId : colourIds) if (id == colourId) return false;
@@ -526,6 +577,9 @@ juce::Result TransformAudioProcessor::loadPresetFromFile(
         return juce::Result::fail(
             "This preset does not use the current Transform schema.");
 
+    for (int i = restored.getNumChildren(); --i >= 0;)
+        if (restored.getChild(i).hasType("MidiLearnMappings"))
+            restored.removeChild(i, nullptr);
     const bool keepDefaultColour = isSequencerColourLocked();
     restored.removeProperty("currentPresetPath", nullptr);
     restored.removeProperty("editorZoomPercent", nullptr);
@@ -591,6 +645,18 @@ TransformAudioProcessor::createParameterLayout()
         {
             return text.getFloatValue() * 0.01f;
         });
+    const auto sequencerDepthOffsetAttributes = juce::AudioParameterFloatAttributes()
+        .withStringFromValueFunction([](float value, int)
+        {
+            const auto percent = value * 100.0f;
+            return std::abs(percent) < 0.05f
+                ? juce::String("0%")
+                : juce::String(percent, 1) + "%";
+        })
+        .withValueFromStringFunction([](const juce::String& text)
+        {
+            return text.getFloatValue() * 0.01f;
+        });
     auto outputRange = juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f);
     outputRange.setSkewForCentre(0.0f);
 
@@ -601,7 +667,11 @@ TransformAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::mix, 1), "Mix",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 35.0f,
-        percentageAttributes));
+        juce::AudioParameterFloatAttributes().withLabel("%")
+            .withStringFromValueFunction([](float value, int)
+            { return juce::String(2.0f * value - 100.0f, 1); })
+            .withValueFromStringFunction([](const juce::String& text)
+            { return juce::jlimit(0.0f, 100.0f, 50.0f + 0.5f * text.getFloatValue()); })));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::output, 1), "Output", outputRange,
         0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
@@ -628,7 +698,7 @@ TransformAudioProcessor::createParameterLayout()
         "Sequencer Range Link", false));
     layout.push_back(std::make_unique<APC>(
         juce::ParameterID("sequencerDirection", 1), "Sequencer Direction",
-        juce::StringArray { "Loop", "Bounce", "Reverse", "Played", "Random" },
+        juce::StringArray { "Loop", "Bounce", "Reverse", "Played", "Random", "Once" },
         0));
     layout.push_back(std::make_unique<APB>(
         juce::ParameterID("sequencerBipolar", 1), "Sequencer Bipolar", false));
@@ -645,10 +715,12 @@ TransformAudioProcessor::createParameterLayout()
         targetDepthAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerPeak", 1), "Sequencer Depth",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f));
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+        sequencerDepthOffsetAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerMove", 1), "Sequencer Offset",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f));
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+        sequencerDepthOffsetAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerHue", 1), "Sequencer Hue",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.5f));
@@ -823,6 +895,31 @@ TransformAudioProcessor::createParameterLayout()
         juce::NormalisableRange<float>(1.0f, 1000.0f, 1.0f, 0.5f), 15.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("freezeGlide", 1), "Freeze Glide",
         juce::NormalisableRange<float>(0.0f, 500.0f, 1.0f, 0.5f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
+    for (const auto& p : transform::grain::info)
+    {
+        const auto range = juce::NormalisableRange<float>(p.low, p.high, p.step, p.skew);
+        if (juce::String(p.id) == "grainSync")
+        {
+            layout.push_back(std::make_unique<APB>(juce::ParameterID(p.id, 1), "Grain Density Sync", false));
+            continue;
+        }
+        const bool grainDivision = juce::String(p.id) == "grainDivision";
+        const bool grainSnap = juce::String(p.id) == "grainSnap";
+        auto attributes = juce::AudioParameterFloatAttributes().withLabel(p.unit);
+        if (grainDivision || grainSnap)
+            attributes = attributes.withStringFromValueFunction([grainDivision](float value, int)
+            {
+                const auto index = static_cast<std::size_t>(juce::jlimit(grainDivision ? 1 : 0, grainDivision ? transform::grain::divisionCount : 7, juce::roundToInt(value)));
+                return juce::String(grainDivision ? transform::grain::divisionNames[index - 1] : transform::grain::snapNames[index]);
+            }).withValueFromStringFunction([grainDivision](const juce::String& text)
+            {
+                for (int i = grainDivision ? 1 : 0; i <= (grainDivision ? transform::grain::divisionCount : 7); ++i)
+                    if (text.trim().equalsIgnoreCase(grainDivision ? transform::grain::divisionNames[static_cast<std::size_t>(i - 1)] : transform::grain::snapNames[static_cast<std::size_t>(i)]))
+                        return static_cast<float>(i);
+                return grainDivision ? static_cast<float>(transform::grain::defaultDivision) : 0.0f;
+            });
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(p.id, 1), grainDivision ? juce::String("Grain Density Division") : juce::String("Grain ") + transform::grain::helpName(p), range, p.initial, attributes));
+    }
     juce::StringArray freezeVoiceModes;
     for (const auto* name : transform::freeze::voiceModeNames) freezeVoiceModes.add(name);
     layout.push_back(std::make_unique<APC>(juce::ParameterID("freezeVoiceMode", 1), "Freeze Voice Mode", freezeVoiceModes, 0));
@@ -1036,6 +1133,7 @@ void TransformAudioProcessor::bindParameterPointers()
     raw.freqRelativeShift = bind("freqRelativeShift");
     raw.freqDivision = bind("freqDivision");
     raw.harmonyMode = bind("harmonyMode");
+    for (std::size_t i = 0; i < raw.grain.size(); ++i) raw.grain[i] = bind(transform::grain::info[i].id);
     raw.freeze = { bind("freezePitch"), bind("freezeSize"), bind("freezePosition"), bind("freezeBlend") };
     raw.freezeExtra = { bind("freezeDensity"), bind("freezeSmooth"), bind("freezeDrift"), bind("freezeCapture") };
     raw.freezeMode = bind("freezeMode");
@@ -1234,6 +1332,7 @@ void TransformAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     resetSmoother(bypassValue, load(raw.bypass) >= 0.5f ? 1.0f : 0.0f);
     sequencerFreePhase = 0.0;
     sequencerHeldNotes = 0;
+    sequencerOnceRunning = false;
     previousSequencerCanonical = 1.0f;
     sequencerGateGain = 1.0f;
 }
@@ -1288,14 +1387,16 @@ void TransformAudioProcessor::processBlock(
     const bool sequenceEnabled = load(raw.sequencerEnabled) >= 0.5f;
     const bool hostSync = load(raw.sequencerHostSync) >= 0.5f;
     const auto direction = static_cast<transform::sequencer::Direction>(
-        juce::jlimit(0, 4, static_cast<int>(std::lround(
+        juce::jlimit(0, 5, static_cast<int>(std::lround(
             load(raw.sequencerDirection)))));
 
     juce::Optional<juce::AudioPlayHead::PositionInfo> hostPosition;
     const bool freqNeedsTempo = load(raw.freqSync) >= 0.5f
         && load(raw.moduleEnabled[transform::modules::index(transform::modules::Id::freq)]) >= 0.5f
         && load(raw.bypass) < 0.5f;
-    if ((sequenceEnabled && hostSync && direction != transform::sequencer::Direction::played) || freqNeedsTempo)
+    const bool grainNeedsTempo = load(raw.moduleEnabled[transform::modules::index(transform::modules::Id::grain)]) >= 0.5f
+        && load(raw.bypass) < 0.5f;
+    if ((sequenceEnabled && hostSync && direction != transform::sequencer::Direction::played) || freqNeedsTempo || grainNeedsTempo)
         if (auto* playhead = getPlayHead())
             hostPosition = playhead->getPosition();
     double hostTempo = 120.0;
@@ -1306,7 +1407,25 @@ void TransformAudioProcessor::processBlock(
     const double bpm = sequenceEnabled && hostSync && direction != transform::sequencer::Direction::played
         ? hostTempo : 120.0;
 
+    const bool onceMode = direction == transform::sequencer::Direction::once;
+    int onceTriggerOffset = 0;
     bool phraseTriggered = false;
+    if (! sequenceEnabled || ! onceMode)
+        sequencerOnceRunning = false;
+    if (sequenceEnabled && onceMode)
+    {
+        for (const auto metadata : midi)
+            if (metadata.getMessage().isNoteOn())
+            {
+                phraseTriggered = true;
+                onceTriggerOffset = juce::jlimit(0, sampleCount - 1, metadata.samplePosition);
+            }
+        if (phraseTriggered)
+        {
+            sequencerOnceRunning = true;
+            previousSequencerCanonical = 0.5f;
+        }
+    }
     if (sequenceEnabled && direction == transform::sequencer::Direction::played)
     {
         for (const auto metadata : midi)
@@ -1341,12 +1460,13 @@ void TransformAudioProcessor::processBlock(
     const bool bipolar = load(raw.sequencerBipolar) >= 0.5f;
     const bool unipolarNegative = ! bipolar
         && load(raw.sequencerUnipolarNegative) >= 0.5f;
-    const auto modulatedPrevious = [this, sequenceEnabled, bipolar,
+    const bool sequenceModulating = sequenceEnabled && (! onceMode || sequencerOnceRunning);
+    const auto modulatedPrevious = [this, sequenceModulating, bipolar,
                                     unipolarNegative](
         int target, const std::atomic<float>* parameter)
     {
         const float base = load(parameter);
-        return sequenceEnabled
+        return sequenceModulating
             ? sequencerModulatedValue(target, base,
                 previousSequencerCanonical, bipolar, unipolarNegative)
             : base;
@@ -1369,12 +1489,12 @@ void TransformAudioProcessor::processBlock(
     const double phaseIncrement = bpm / (
         60.0 * beatsPerStep * currentSampleRate);
     if (phraseTriggered)
-        sequencerFreePhase = 0.0;
+        sequencerFreePhase = onceMode ? -static_cast<double>(onceTriggerOffset) * phaseIncrement : 0.0;
     double gatePhaseAtBlockStart = sequencerFreePhase;
     double sequencePhase = sequencerFreePhase
         + 0.5 * static_cast<double>(sampleCount) * phaseIncrement;
     if (sequenceEnabled && hostSync
-        && direction != transform::sequencer::Direction::played
+        && direction != transform::sequencer::Direction::played && ! onceMode
         && hostPosition.hasValue())
         if (const auto ppq = hostPosition->getPpqPosition())
             if (std::isfinite(*ppq))
@@ -1382,9 +1502,9 @@ void TransformAudioProcessor::processBlock(
                 sequencePhase = *ppq / beatsPerStep;
                 gatePhaseAtBlockStart = sequencePhase;
             }
-    if (sequenceEnabled)
+    if (sequenceModulating)
         sequencerFreePhase += static_cast<double>(sampleCount) * phaseIncrement;
-    if (sequencerFreePhase > 1048576.0)
+    if (! onceMode && sequencerFreePhase > 1048576.0)
         sequencerFreePhase = std::fmod(
             sequencerFreePhase,
             static_cast<double>(transform::sequencer::stepCount * 8));
@@ -1404,21 +1524,27 @@ void TransformAudioProcessor::processBlock(
     const float release = juce::jlimit(0.0f, 1.0f, modulatedPrevious(
         transform::sequencer::sequencerReleaseTargetChoice,
         raw.sequencerRelease));
+    const int onceLength = lastStep - firstStep + 1;
+    const bool onceBlockRunning = onceMode && sequencerOnceRunning;
+    const bool sequenceActive = sequenceEnabled && (! onceMode ||
+        (onceBlockRunning && transform::sequencer::oncePhaseActive(sequencePhase, onceLength)));
+    if (onceBlockRunning && sequencerFreePhase >= onceLength)
+        sequencerOnceRunning = false;
     int activeStep = -1;
-    float canonical = 1.0f;
-    if (sequenceEnabled)
+    float canonical = onceMode ? 0.5f : 1.0f;
+    if (sequenceActive)
         canonical = transform::sequencer::evaluate(
             steps, sequencePhase, firstStep, lastStep, direction,
             attack, release, &activeStep);
     previousSequencerCanonical = canonical;
     activeSequencerStep.store(activeStep, std::memory_order_relaxed);
 
-    const auto sequenced = [this, sequenceEnabled, canonical, bipolar,
+    const auto sequenced = [this, sequenceActive, canonical, bipolar,
                             unipolarNegative](
         int target, const std::atomic<float>* parameter)
     {
         const float base = load(parameter);
-        return sequenceEnabled
+        return sequenceActive
             ? sequencerModulatedValue(target, base, canonical,
                 bipolar, unipolarNegative)
             : base;
@@ -1481,6 +1607,11 @@ void TransformAudioProcessor::processBlock(
         * transform::freq::delayMs(freqValues.delay, freqValues.sync, hostTempo) * 0.001 : 0.0;
     freqTailSeconds.store(static_cast<float>(tail + 0.1), std::memory_order_relaxed);
 
+    transform::grain::Controls grainControls {};
+    if (moduleStates[transform::modules::index(transform::modules::Id::grain)] && load(raw.bypass) < 0.5f)
+        for (std::size_t i = 0; i < grainControls.size(); ++i)
+            grainControls[i] = sequenced(transform::sequencer::grainFirstTargetChoice + static_cast<int>(i), raw.grain[i]);
+    moduleChain.setGrainControls(grainControls, load(raw.bypass) < 0.5f, hostTempo);
     const int freezeFirst = transform::sequencer::freezeFirstTargetChoice;
     const int freezeExtra = transform::sequencer::freezeExtraFirstTargetChoice;
     moduleChain.setFreezeControls({ sequenced(freezeFirst, raw.freeze[0]),
@@ -1643,7 +1774,9 @@ void TransformAudioProcessor::processBlock(
             refreshCorrection(true);
         }
         float gateTarget = 1.0f;
-        if (sequenceEnabled && gateMode != 3)
+        if (sequenceEnabled && gateMode != 3 && (! onceMode || (onceBlockRunning
+            && transform::sequencer::oncePhaseActive(gatePhaseAtBlockStart
+                + static_cast<double>(sample) * phaseIncrement, onceLength))))
         {
             const auto position = transform::sequencer::positionForPhase(
                 gatePhaseAtBlockStart
@@ -1687,6 +1820,7 @@ void TransformAudioProcessor::processBlock(
             right[sample] = sanitiseSample(
                 processedR + (dryR - processedR) * bypass, 64.0f);
     }
+    moduleChain.publishGrainActivity();
     freezeStatus.store(moduleChain.freezeStatus(), std::memory_order_relaxed);
     deEssReductionDb.store(moduleChain.deEssReductionDb(), std::memory_order_relaxed);
     channelReductionDb.store(moduleChain.channelReductionDb(), std::memory_order_relaxed);
@@ -1709,6 +1843,8 @@ void TransformAudioProcessor::processBlockBypassed(
     moduleChain.disableFreq();
     freqTailSeconds.store(15.0f, std::memory_order_relaxed);
     moduleChain.disableFreeze();
+    moduleChain.disableGrain();
+    moduleChain.publishGrainActivity();
     moduleChain.disableMorph();
     moduleChain.disableVocoder();
     moduleChain.disableDeEss();
@@ -1739,7 +1875,9 @@ void TransformAudioProcessor::processBlockBypassed(
 
 void TransformAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
+    const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
+    writeMidiMappingsToState(state);
     state.setProperty("editorModule", getEditorModule(), nullptr);
     state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
     (void)isSequencerColourLocked();
@@ -1758,6 +1896,8 @@ void TransformAudioProcessor::setStateInformation(const void* data, int size)
     if (static_cast<int>(state.getProperty("schemaVersion", 0))
         != stateSchemaVersion)
         return;
+    const juce::ScopedLock lock(midiStateLock);
+    restoreMidiMappingsFromState(state);
     if (state.hasProperty("editorModule"))
         setEditorModule(static_cast<int>(state.getProperty("editorModule")));
     state.removeProperty("editorModule", nullptr);
