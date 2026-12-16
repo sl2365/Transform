@@ -15,15 +15,15 @@
 
 # Introduction
 
-**Transform** is a Windows x64 VST3 pitch, voice and creative sound manipulation project by Dead Channel Audio. Its ten independently switchable modules share a contextual editor, MIX/OUT controls and a complete 32-step sequencer. TUNE provides monophonic pitch detection, a chromatic tuner and scale-based pitch correction.
+**Transform** is a Windows x64 VST3 pitch, voice and creative sound manipulation plugin by Dead Channel Audio. Its ten independently switchable modules share a contextual editor, MIX/OUT controls and a complete 32-step sequencer. TUNE provides monophonic pitch detection, a chromatic tuner and scale-based pitch correction.
 
 PITCH provides seven source-optimised and creative pitch modes (Chords, Vocal, Granular, Bass, Beats, Textures and Alternator), with independent formant shifting in Chords mode. HARMONY adds up to four parallel interval voices. FREQ provides stereo frequency shifting, modulation, tempo-synced filtered feedback and ring modulation.
 
 FREEZE captures audio for granular playback, pitched micro-loop synthesis and audio-driven shaker percussion. MORPH resynthesises monophonic input using pitch-tracked harmonics and a sub-octave layer. VOCODER transfers the spectral envelope of the input onto an internal MIDI synth, noise or external carrier.
 
-DE-ESS reduces sibilance; CHANNEL provides a gate, adjustable compressor, low cut, simple tonal EQ and soft saturation.
+GRAIN continuously reconstructs incoming audio using a rolling granular buffer. DE-ESS reduces sibilance; CHANNEL provides a gate, adjustable compressor, low cut, simple tonal EQ and soft saturation.
 
-Credits: Many thanks to Artvera for the logo.
+Credits: Many thanks to Artvera for the logo and background graphics.
 
 ## Requirements
 
@@ -31,24 +31,88 @@ Credits: Many thanks to Artvera for the logo.
 - A 64-bit VST3 host
 - A writable VST3 folder if Transform's portable settings, presets and sequences are to remain beside the plugin
 
-## Interface
+## Usage
 
-Use the current development build with a fresh plugin instance when testing.
+### Quick navigation
+
+| Topic | Sections |
+|---|---|
+| Getting started | [Installation](#installation) · [Quick start](#quick-start) · [Module overview](#module-overview) · [Signal flow](#signal-flow) |
+| Pitch and voice | [TUNE](#tune) · [PITCH](#pitch) · [HARMONY](#harmony) · [FREQ](#freq) |
+| Creative processing | [FREEZE](#freeze) · [GRAIN](#grain) · [MORPH](#morph) · [VOCODER](#vocoder) |
+| Vocal finishing | [DE-ESS](#de-ess) · [CHANNEL](#channel) |
+| Controls and storage | [Interface](#interface) · [Sequencer and Gate](#sequencer-and-gate) · [MIDI Learn](#midi-learn) · [Portable data](#portable-data) |
+| Development | [Build](#build) · [Testing](#testing) |
+
+### Installation
+
+Download `Transform.rar` using the Release badge, extract it and place the `Transform.vst3` bundle in your host's VST3 plugin folder. Rescan plugins if required. Keep `Transform_Data` beside the bundle when moving or backing up the plugin.
+
+### Quick start
+
+1. Insert Transform on an audio track. All ten modules start disabled.
+2. Select a module tab and enable its separate aqua LED. Selecting a tab alone does not enable processing.
+3. Set master MIX to 100% for wet-only auditioning; raise the module's local BLEND or MIX where applicable. Transform's master MIX defaults to -30% (35% wet).
+4. For tuning, use a single sustained note, enable TUNE and raise AMOUNT. For transposition, enable PITCH and try an octave shift.
+5. For creative textures, try FREEZE or GRAIN; for vocoding, select Noise or route MIDI notes to the internal Saw/Pulse carrier.
+6. Adjust OUT to leave sufficient headroom. Save the result as a preset.
+
+### Module overview
+
+| Module | Main purpose | Typical application |
+|---|---|---|
+| TUNE | Monophonic detection and scale correction | Vocal tuning |
+| PITCH | Seven transposition algorithms | Octaves, formants and creative shifts |
+| HARMONY | Four parallel interval voices | Harmonised vocals and chords |
+| FREQ | Frequency shifting and ring modulation | Inharmonic textures and feedback |
+| FREEZE | Granular capture, micro-loop and shaker | Sustained textures and percussion |
+| GRAIN | Continuous granular resynthesis | Moving, scattered textures |
+| MORPH | Pitch-tracked harmonic resynthesis | Synthetic monophonic layers |
+| VOCODER | Spectral-envelope transfer | Talking synths and noise textures |
+| DE-ESS | Sibilance reduction | Vocal cleanup |
+| CHANNEL | Gate, compressor, EQ and saturation | Final tonal and dynamic shaping |
+
+### Signal flow
+
+The following simplified diagram shows the documented serial order. Disabled modules bypass their processing; the dry path retains the reported fixed latency. TUNE detects pitch from the original input, and HARMONY uses parallel copies of the pre-PITCH signal.
+
+```mermaid
+flowchart TD
+    I[Input] --> D[DE-ESS] --> T[TUNE] --> P[PITCH] --> H[HARMONY]
+    H --> F[FREEZE] --> G[GRAIN] --> M[MORPH] --> V[VOCODER]
+    V --> Q[FREQ] --> C[CHANNEL] --> X[Master MIX / OUT]
+    I --> L[Latency-aligned dry path] --> X
+    X --> O[Output]
+```
+
+The sequencer modulates eligible parameters independently of the audio chain. Its gate can be routed to Input, Effect, Output or Off.
+
+### Interface
 
 - **Logo:** click to open or close the GUI Zoom menu and choose a GUI zoom from 75% to 300%, in 25% increments. The window can also be resized using its corner. Zoom is saved with each DAW plug-in instance, not with effect presets. Use **Set as Default** in the GUI Zoom menu to save the current zoom as the starting size for new instances in Settings.ini. Closing the editor preserves its instance zoom.
 - **Module tabs:** click TUNE, PITCH, FREQ, HARMONY, FREEZE, GRAIN, VOCODER, MORPH, DE-ESS or CHANNEL to edit that module. The aqua LED inside each tab independently enables or bypasses the module; multiple modules may be enabled at once. All start disabled. Power states are saved and host-automatable; selecting a tab does not change any power state.
 
   Each plugin instance remembers its selected tab when the editor is closed and reopened; the tab is also stored in host state, independently of sound presets.
 
-- **Module editor:** TUNE displays the live tuner and correction controls, PITCH displays its transposition controls, HARMONY displays all four voices simultaneously, FREQ displays all eleven frequency-shifting controls, FREEZE displays twelve capture/playback knobs and algorithm, voice, mode and direction selectors, GRAIN displays a live grain-activity graph and twenty granular resynthesis knobs and a density sync LED, MORPH displays its nine resynthesis knobs and mode selector, VOCODER displays sixteen compact effect knobs, a BANDS rotary and the CARRIER radio selector, DE-ESS displays its seven rotary controls, two radio selectors and gain-reduction meter, and CHANNEL displays twelve dynamics and tone controls in two panels, with a compressor gain-reduction meter.
-
   Selected tabs are gold; unselected tabs are grey, independently of the aqua LEDs.
+
+- **MIX / OUT:** blend the dry and processed signals and adjust output level. MIX is displayed from -100% (dry) through 0% (equal blend) to 100% (wet); the underlying 0–100 parameter and DSP remain unchanged. The Mix Lock preserves the Mix setting when loading presets.
+- **THEME:** 0% shows the optional background artwork, 50% is plain charcoal and 100% is dark petrol green (RGB 12, 67, 70). The colour bar fades in from transparent at 0% to fully opaque at 50%, then stays opaque. Double-click or middle-click to reset to 50%; the setting is saved in Settings.ini.
+- **Power:** enable or bypass processing.
+- **Preset browser:** browse folders, favourites, save, copy/paste, and step through presets.
+
+  Preset SAVE and SAVE AS require confirmation before replacing an existing file. Right-click a preset for Copy, Paste and Delete; confirmed deletion moves the preset to the system Recycle Bin or Trash.
+- **Randomise (!!!):** generate new settings for the selected module’s visible, applicable rotary controls. Power, modes, inactive voices, master MIX/OUT, theme, sequencer, MIDI assignments, input gains, tuning reference and noise gate are unchanged. Feedback, voice levels, EQ boosts and wet blend use moderated random ranges.
+
+  This changes live parameter values, not the saved preset; use left double-click to restore individual saved values, or reload the preset to restore them all.
+
+- **SEQ:** show or hide the sequencer without changing its zoom or settings.
 
 ### TUNE
 
 Enable its LED and play or sing one note. The display shows the nearest equal-tempered input note, detected frequency, deviation and selected target. REFERENCE (400–480 Hz, default 440 Hz) adjusts A4. Green indicates within three cents; gold indicates sharp or flat. The detector analyses the original input and chooses the louder stereo channel; approximate range 35–1600 Hz.
 
-Silence and unclear pitch leave the meter blank. The stepped KEY knob selects the root for nine standard scales. The tuner and centred SCALE dropdown occupy the left panel; six knobs and twelve custom note buttons occupy the right panel.
+Silence and unclear pitch leave the meter blank. The stepped KEY knob selects the root for nine standard scales. 
 
 SCALE also offers Custom (choose any combination of the twelve absolute note buttons; all initially enabled, no target when all are off) and MIDI (nearest held MIDI note, within ±24 semitones; no held eligible note means no correction). Custom and MIDI ignore KEY. AMOUNT (0–100%, default 0%) sets correction strength. SPEED (0–200 ms, default 40 ms) sets the correction smoothing time.
 
@@ -58,11 +122,19 @@ MIDI notes are shared with other MIDI-enabled modules; there is no separate chan
 
 ### PITCH
 
-Enable its LED, select the tab and adjust PITCH (-24 to +24 semitones), FINE (-100 to +100 cents) and FORMANT (-24 to +24 semitones, default 0). FORMANT moves the broad spectral envelope relative to the transposed sound, without shifting the musical notes; positive values brighten/raise resonances and negative values lower them.
+| Control | Function |
+|---|---|
+| PITCH | −24 to 24 semitones. |
+| FINE | −100 to 100 cents. |
+| FORMANT | ±24 st, default 0; shifts resonances independently of notes (Chords only). |
+| PRESERVE | 0–100%, default 0; counteracts resonance movement from TUNE/PITCH (Chords only). |
+| GLIDE | 0–500 ms, default 0; smooths manual pitch changes to approximately 99% of the target. |
+| DETUNE | 0–100 ct, default 0; splits the interval across stereo channels; inactive in mono. |
+| TRANSIENT | 0–100%, default 0; increases attack phase resets in Chords or original-attack overlay in Beats. |
+| FEEDBACK | 0–95%, default 0; reapplies the manual pitch interval on each repeat. |
+| BLEND | 0–100%, default 100%; local mix, retaining TUNE correction at zero. |
 
-PRESERVE (0–100%, default 0) counteracts resonance movement from the combined TUNE/PITCH transposition; FORMANT remains an independent relative offset. GLIDE (0–500 ms, default 0) smooths changes in manual PITCH and FINE, including returning to zero. The time indicates approximately 99% of the transition in musical pitch; zero updates on the next spectral frame. GLIDE does not affect a steady pitch setting.
-
-DETUNE (0–100 ct, default 0) spreads the stereo lead pitch by half the selected interval on each side and is ignored in mono. TRANSIENT (0–100%, default 0) progressively lowers the spectral-flux threshold for reseeding phases at attacks in Chords; in Beats it increases the short original-attack overlay. The PITCH controls are active only when PITCH is enabled.
+Enable PITCH to use these controls.
 
 Select one of the seven amber ALGORITHM radio LEDs in the separate left panel. Chords is the default PITCH algorithm and uses phase-locked spectral processing. Vocal uses detected-period-aligned time-domain grains for monophonic material, passes unvoiced sections through, and falls back to waveform-aligned granular processing when a voiced period will not fit the available history.
 
@@ -76,13 +148,15 @@ The spectral engine processes single notes and chords without changing playback 
 
 With PITCH alone enabled, set both BLEND and master MIX to 100% for shifted-only audio; master MIX defaults to -30% (35% wet) and otherwise reintroduces the original audio. FEEDBACK (0–95%, default 0%) sends the transformed lead through a separate pitch-shifting loop, adding the manual interval on each repeat (approximately one FFT frame of delay per repeat). At zero pitch this is a short delay.
 
-Feedback is bounded internally and high settings can be loud; lower OUT as needed. Formant preservation and transient phase reset are approximations. Vocal is a first-stage pitch-synchronous shifter, not a formant-preserving vocal-tract model. Unvoiced input may remain audible at full BLEND in Vocal mode. Mode switching during playback can produce transition artifacts; choose the mode before playback for critical use.
+Feedback is bounded internally and high settings can be loud; lower OUT as needed. Formant preservation and transient phase reset are approximations. Vocal is a first-stage pitch-synchronous shifter, not a formant-preserving vocal-tract model. Unvoiced input may remain audible at full BLEND in Vocal mode.
+
+Mode switching during playback can produce transition artifacts; choose the mode before playback for critical use.
 
 Alternator uses consecutive grains transposed in opposite directions around the tuning correction; try PITCH +7 or +12 st on a sustained note. FORMANT, PRESERVE and TRANSIENT are not available in this mode.
 
 ### HARMONY
 
-Enable its module LED, enable the numbered LED for each desired voice and raise its LEVEL (0–100%). Voice LEDs start on, retain their level when muted, and are saved and host-automatable. The five separate panels contain a MODE radio selector and four voice groups.
+Enable its module LED, enable the numbered LED for each desired voice and raise its LEVEL (0–100%). Voice LEDs start on, retain their level when muted, and are saved and host-automatable. 
 
 MODE selects Fixed (chromatic INT, ±24 st), Scale (nearest permitted TUNE scale note to the requested interval) or MIDI (the first four held notes in ascending order assigned to voices 1–4). Scale uses the configured TUNE key, scale, custom notes and reference even if TUNE correction is off; if TUNE SCALE is MIDI, Scale harmony uses the chromatic scale.
 
@@ -92,15 +166,21 @@ The four default intervals are +7, +12, −5 and −12 st. All levels default to
 
 ### FREQ
 
-Enable its LED and adjust SHIFT (-2000 to +2000 Hz). Unlike PITCH, this adds a fixed frequency offset rather than a musical interval. OFFSET (-1000 to +1000 Hz) sets the signed difference between the right and left shifts, centred on SHIFT; in mono it is ignored.
+| Control | Function |
+|---|---|
+| SHIFT | ±2000 Hz; fixed frequency offset rather than a musical interval. |
+| OFFSET | ±1000 Hz; signed right/left shift difference, centred on SHIFT; ignored in mono. |
+| SIDEBAND | Upper adds the shift; Lower subtracts it; Ring produces both; Stereo uses Lower left and Upper right (Lower in mono). |
+| FEEDBACK | 0–95%; recirculates shifted audio. |
+| DELAY / SYNC | 1–100 ms (default 20), or eight tempo divisions from 1/4 to 1/32 including dotted/triplet. Settings are independent; fallback 120 BPM. |
+| MOD RATE | 0.05–20 Hz, default 1; sinusoidal modulation rate. |
+| MOD DEPTH | 0–1000 Hz, default 0; modulation excursion. |
+| PHASE | ±180°, default 0; right carrier phase, ignored in mono. |
+| FB LP | 100–20000 Hz, default 12000; feedback low-pass. |
+| BLEND | 0–100%, default 100; local mix. |
+| RELATIVE | Separate ±200% shift relative to detected monophonic fundamental; 100% adds one fundamental in Upper. Unreliable pitch gives zero shift; OFFSET and modulation remain in Hz. |
 
-The separate SIDEBAND radio panel selects Upper (add the signed shift), Lower (subtract it), Ring (both sidebands) or Stereo (lower shift on the left, upper on the right; mono uses the lower sideband). In Stereo, OFFSET adjusts the carrier offsets before selecting opposite sidebands. FEEDBACK (0–95%) recirculates the shifted signal after DELAY (1–100 ms, default 20 ms) in Free mode.
-
-The green SYNC LED switches DELAY between free milliseconds and eight host-tempo subdivisions from a quarter to a thirty-second note, including dotted and triplet choices (D and T). Each mode retains its own setting. If host tempo is unavailable, 120 BPM is used. MOD RATE (0.05–20 Hz, default 1 Hz) sets the speed of the sinusoidal shift modulation; MOD DEPTH (0–1000 Hz, default 0) sets its excursion.
-
-PHASE (±180 deg, default 0) offsets the right carrier phase and is ignored in mono. FB LP (100–20000 Hz, default 12000 Hz) low-pass filters the feedback loop only. BLEND (0–100%, default 100%) mixes only this module. SHIFT, OFFSET, FEEDBACK, MOD DEPTH and PHASE default to zero, so the module remains transparent until adjusted. SYNC is centred beneath the DELAY readout. RELATIVE remains in the SIDEBAND panel.
-
-RELATIVE switches SHIFT to a separate ±200% control relative to the detected monophonic fundamental (100% adds one fundamental in Upper mode). Without a reliable detected pitch, the relative shift falls to zero. OFFSET and modulation remain in Hz.
+Enable FREQ. SHIFT, OFFSET, FEEDBACK, MOD DEPTH and PHASE default to zero, leaving the module transparent until adjusted. In Stereo, OFFSET is applied before sideband selection.
 
 ### FREEZE
 
@@ -114,23 +194,64 @@ CAPTURE (100–8000 ms, default 2000) selects the newest portion of the availabl
 
 Short captures and large pitch shifts may restrict effective grain length. Captures omit initial and trailing near-silence; internal quiet regions may still be selected by POSITION. Captured audio is temporary and not saved in presets. Changes to grain parameters take effect as grains are generated. Very quiet sources may need more input level to trigger acquisition, and multiple MIDI voices can increase output gain.
 
+#### Creative algorithms and MIDI voice modes
+
+Granular is the original overlapping-grain engine. Micro-loop captures a small waveform from the recent input on each MIDI note and repeats it at the played note frequency (C4 in Live/Hold). For drum resynthesis, choose Micro-loop and MIDI, play a drum loop and send notes or chords to Transform. At BLEND and MIX 100%, only the generated sound is heard.
+
+FORMANT changes the source span inside the cycle, SMOOTH controls the overlap seam and softens upper harmonics, POSITION selects earlier audio, DRIFT varies the capture position on new captures, and ATTACK/RELEASE shape note fades. Live refreshes the waveform during input with smooth transitions; Hold sustains its first capture.
+
+Fresh notes may wait briefly for usable waveform material (up to about 20 ms of onset history, longer if there is not enough usable input). Try SMOOTH at 100%, FORMANT at 0 st and ATTACK/RELEASE at 15/40 ms for a softer initial sound. Switch algorithm or bypass/re-enable to start fresh. SIZE and DENSITY do not apply to Micro-loop.
+
+Shaker follows incoming audio without MIDI: PITCH tunes its noise band, SIZE sets collision decay, DENSITY sets collision rate, SMOOTH changes the band width, DRIFT varies stereo randomness, and ATTACK/RELEASE shape the amplitude follower. MODE, DIRECTION, FORMANT, POSITION and CAPTURE are not used by Shaker. In Shaker, the DENSITY values 2–8 correspond to increasing collision rates, not a literal grain count.
+
+Both new engines are independent creative implementations; neither is a clone of a third-party plugin. Changing algorithm resets capture and voice state.
+
+**Micro-loop MIDI voice modes:** Poly plays up to eight notes; Mono uses last-note priority and captures a fresh waveform when the selected note changes. Legato uses last-note priority but retains the waveform and amplitude envelope while notes overlap. Releasing the newest note returns to the most recently held note.
+
+GLIDE (0–500 ms) smooths pitch transitions between overlapping Mono or Legato notes; 0 ms switches immediately. The VOICES selector sits beneath MODE and is visible only when Micro-loop and MIDI are selected. GLIDE remains dimmed outside Mono and Legato Micro-loop MIDI operation. DIRECTION is grouped with ALGORITHM. Changing voice mode clears held notes and requires a new note-on.
+
 ### GRAIN
 
-Enable GRAIN and set the master MIX to 100% to audition its output. GRAIN continuously reconstructs the incoming audio using grains from a rolling recording buffer. It does not hold or freeze a captured fragment. SIZE (5–500 ms), DENSITY (1–100 grains/sec), PITCH (-24 to 24 st), POS (0–2000 ms) and SPRAY (0–1000 ms) determine duration, scheduling, transposition and selection of recent recorded audio. At POS 0 the reader still reserves enough safe history for interpolation and the selected transposition. During startup the engine shortens grains as necessary until enough history becomes available. Grain scheduling may produce gaps at low densities.
+Enable GRAIN and set the master MIX to 100% to audition its output. GRAIN continuously reconstructs the incoming audio using grains from a rolling recording buffer. It does not hold or freeze a captured fragment.
 
-SIZE VAR (0–100%), PITCH VAR (0–24 st), GAIN VAR (0–24 dB attenuation) and REVERSE (0–100% probability) independently randomise individual grains. SHAPE morphs the grain envelope from tapered to hard-edged, retaining a short edge taper. SPREAD randomises stereo placement; TIMING varies grain onset spacing. FDBK (0–80%) recirculates the reconstructed signal before output gain; LO CUT (20–2000 Hz) and HI CUT (1000–20000 Hz) shape that signal, with the outer endpoints bypassing the corresponding filters. GAIN (-12 to 12 dB) sets wet level. The module MIX is bipolar (-100% dry, 0% equal balance, 100% wet), and is independent of master MIX.
+SIZE (5–500 ms), DENSITY (1–100 grains/sec), PITCH (-24 to 24 st), POS (0–2000 ms) and SPRAY (0–1000 ms) determine duration, scheduling, transposition and selection of recent recorded audio. At POS 0 the reader still reserves enough safe history for interpolation and the selected transposition.
 
-The orange S LED beside DENSITY switches between free grains per second and host-tempo-derived onset intervals (straight and triplet divisions from 1/1 through 1/32 T). Each mode retains its own setting; the synced default is 1/4. This changes the rate, not absolute transport-grid phase; TIMING still varies individual intervals. SNAP quantises transposition including PITCH VAR to Off, 1, 2, 3, 4, 5, 7 or 12 semitones. GLIDE bends each grain from its initial pitch to an end pitch up to 24 semitones higher or lower (total pitch bounded to ±48 semitones); zero retains constant pitch. PAN biases stereo distribution; SPREAD adds variation. The live graph shows actual active and briefly retained recent grains: logarithmic source age (older left, recent right), pitch in semitones, duration/envelope and amplitude, with separate forward/reverse colours. Short onsets between snapshots are retained when no grains are active, and marks persist briefly for readability. The ACTIVE count is the actual snapshot count, not the number of retained marks. The graph updates only while visible and clears when audio processing stops.
+During startup the engine shortens grains as necessary until enough history becomes available. Grain scheduling may produce gaps at low densities.
 
-The rolling buffer is independent of FREEZE and PITCH. Bandlimited, multirate source history and cached windowed-sinc interpolation reduce aliasing during upward transposition. Grain pitch/size/position/envelope changes take effect on new grains; blend, feedback, filter and gain transitions are smoothed. The engine has no additional reported fixed latency, but grain history produces intentional variable delay and startup fill time. The feedback tail fades and stops after 15 seconds of near-silent input. All 22 underlying parameters (including free density, synced division, sync state and GLIDE) are sequencer targets and support MIDI Learn and host automation. The displayed DENSITY dial targets the currently selected rate parameter. GRAIN starts disabled.
+SIZE VAR (0–100%), PITCH VAR (0–24 st), GAIN VAR (0–24 dB attenuation) and REVERSE (0–100% probability) independently randomise individual grains. SHAPE morphs the grain envelope from tapered to hard-edged, retaining a short edge taper. SPREAD randomises stereo placement; TIMING varies grain onset spacing.
+
+FDBK (0–80%) recirculates the reconstructed signal before output gain; LO CUT (20–2000 Hz) and HI CUT (1000–20000 Hz) shape that signal, with the outer endpoints bypassing the corresponding filters. GAIN (-12 to 12 dB) sets wet level. The module MIX is bipolar (-100% dry, 0% equal balance, 100% wet), and is independent of master MIX.
+
+The orange S LED beside DENSITY switches between free grains per second and host-tempo-derived onset intervals (straight and triplet divisions from 1/1 through 1/32 T). Each mode retains its own setting; the synced default is 1/4. This changes the rate, not absolute transport-grid phase; TIMING still varies individual intervals.
+
+SNAP quantises transposition including PITCH VAR to Off, 1, 2, 3, 4, 5, 7 or 12 semitones. GLIDE bends each grain from its initial pitch to an end pitch up to 24 semitones higher or lower (total pitch bounded to ±48 semitones); zero retains constant pitch. PAN biases stereo distribution; SPREAD adds variation.
+
+The live graph shows actual active and briefly retained recent grains: logarithmic source age (older left, recent right), pitch in semitones, duration/envelope and amplitude, with separate forward/reverse colours. Short onsets between snapshots are retained when no grains are active, and marks persist briefly for readability.
+
+The ACTIVE count is the actual snapshot count, not the number of retained marks. The graph updates only while visible and clears when audio processing stops.
+
+The rolling buffer is independent of FREEZE and PITCH. Bandlimited, multirate source history and cached windowed-sinc interpolation reduce aliasing during upward transposition. Grain pitch/size/position/envelope changes take effect on new grains; blend, feedback, filter and gain transitions are smoothed.
+
+The engine has no additional reported fixed latency, but grain history produces intentional variable delay and startup fill time. The feedback tail fades and stops after 15 seconds of near-silent input. All 22 underlying parameters (including free density, synced division, sync state and GLIDE) are sequencer targets and support MIDI Learn and host automation.
+
+The displayed DENSITY dial targets the currently selected rate parameter. GRAIN starts disabled.
 
 ### MORPH
 
-Enable its LED, play a single sustained note or vocal, and raise BLEND (0–100%, default 0). HARMONICS (0–100%, default 50) sets the strength of partials above the tracked fundamental; TIMBRE (0–100%, default 50) balances even harmonics at 0 and odd harmonics at 100. SUB (0–100%, default 0) adds a synthetic octave below the tracked note.
+| Control | Function |
+|---|---|
+| HARMONICS | 0–100%, default 50; upper partial strength. |
+| TIMBRE | 0–100%, default 50; even to odd harmonics. |
+| SUB | 0–100%, default 0; synthetic octave below. |
+| RESPONSE | 5–200 ms, default 30; envelope release (fixed 4 ms attack). |
+| DENSITY | 1–16, default 6; partial count including fundamental. |
+| SMEAR | 0–100%, default 0; detuned upper partials. |
+| MOD RATE | 0.05–20 Hz, default 1; timbre modulation rate. |
+| MOD DEPTH | 0–100%, default 0; timbre modulation depth. |
+| MODE | Additive, Reed (odd partials), Metallic (inharmonic). |
+| BLEND | 0–100%, default 0; local resynthesis mix. |
 
-RESPONSE (5–200 ms, default 30) adjusts envelope release, with a fixed 4 ms attack. DENSITY (1–16, default 6) selects the total partial count, including the fundamental. SMEAR (0–100%, default 0) blends slightly detuned upper partials to spread the spectrum. MOD RATE (0.05–20 Hz, default 1) and MOD DEPTH (0–100%, default 0) apply sinusoidal timbre modulation.
-
-The MODE radio panel selects Additive (harmonic partials), Reed (odd-partial emphasis) or Metallic (inharmonic partials). BLEND mixes the resynthesised signal with this module’s input. Set global MIX to 100% to audition the module alone. Unpitched input fades the synthetic output to silence; BLEND alone determines the dry contribution. At 100% BLEND no original audio is mixed in after the enable fade.
+Enable MORPH, play a single note and raise BLEND. Set master MIX to 100% for isolated auditioning. Unpitched input fades the synthetic output to silence; full BLEND removes the original audio after the enable fade.
 
 Allow approximately 65 ms for initial pitch detection. The result is an envelope-following synthetic texture, not natural vocal correction.
 
@@ -152,33 +273,41 @@ With Sidechain, an unavailable bus falls back to dry, but a connected silent car
 
 ### DE-ESS
 
-Enable the module, set RANGE above zero (0–24 dB), and adjust FREQ (2–12 kHz), THRESHOLD (−60 to 0 dB), ATTACK (0.1–20 ms) and RELEASE (10–500 ms). BANDWIDTH (25–200%, default 100%) adjusts the unity-centre-gain detection filter width; lower values focus on a narrower frequency region.
+| Control | Function |
+|---|---|
+| RANGE | 0–24 dB, default 0; maximum reduction. |
+| FREQ | 2–12 kHz; detection frequency. |
+| THRESHOLD | −60 to 0 dB. |
+| ATTACK | 0.1–20 ms. |
+| RELEASE | 10–500 ms. |
+| BANDWIDTH | 25–200%, default 100; detection filter width. |
+| ADAPTIVE | 0–100%, default 0; raises threshold relative to vocal-body level to avoid excessive vowel attenuation. |
+| MODE | Split-band removes the selected band; Broadband attenuates the entire signal. |
+| MONITOR | Normal or Removed (audition attenuation). |
 
-ADAPTIVE (0–100%, default 0%) progressively raises the absolute threshold relative to the complementary vocal-body envelope, helping avoid excess attenuation on strong vowels. It is a relative-level detector, not automatic identification of the sibilance frequency.
-
-The left radio panel selects MODE: Split-band (subtract the selected band) or Broadband (reduce the entire signal), and MONITOR: Normal or Removed to audition the attenuated signal. The Gain Reduction meter below the knobs displays the peak attenuation of the selected reduction path with a 250 ms decay. RANGE defaults to zero. Detection is stereo-linked; no additional reported latency.
+Enable DE-ESS and raise RANGE. Detection is stereo-linked, with no additional reported latency. The gain-reduction meter shows peak attenuation with a 250 ms decay. ADAPTIVE does not automatically identify sibilance frequency.
 
 ### CHANNEL
 
-GATE (-80 to -20 dB, minimum disables), COMP (0–100%, compression amount), THRESH (-60 to 0 dB), RATIO (1:1–20:1), ATTACK (0.1–100 ms), RELEASE (10–1000 ms), LOW CUT (0–300 Hz, zero disables), LOW/MID/HIGH and PRESENCE (all ±24 dB), SAT (0–100%, post-EQ soft saturation). COMP defaults to zero; its threshold, ratio, attack and release default to -42 dB, 8:1, 3 ms and 100 ms.
+| Control | Function |
+|---|---|
+| GATE | −80 to −20 dB; minimum disables. |
+| COMP | 0–100%, default 0; compression amount. |
+| THRESH | −60 to 0 dB, default −42. |
+| RATIO | 1:1–20:1, default 8:1. |
+| ATTACK | 0.1–100 ms, default 3. |
+| RELEASE | 10–1000 ms, default 100. |
+| LOW CUT | 0–300 Hz; zero disables. |
+| LOW / MID / HIGH / PRESENCE | Each ±24 dB. |
+| SAT | 0–100%; post-EQ soft saturation. |
 
 COMP applies automatic makeup gain scaled with the selected ratio. Gain Reduction indicates compressor attenuation before makeup, gate/EQ/saturation and master MIX; display is capped at 48 dB. Enable the module and adjust only the controls needed. Large boosts and saturation can produce output above full scale; reduce OUT as needed.
 
-- **MIX / OUT:** blend the dry and processed signals and adjust output level. MIX is displayed from -100% (dry) through 0% (equal blend) to 100% (wet); the underlying 0–100 parameter and DSP remain unchanged. The Mix Lock preserves the Mix setting when loading presets.
-- **THEME:** 0% shows the optional background artwork, 50% is plain charcoal and 100% is dark petrol green (RGB 12, 67, 70). The colour bar fades in from transparent at 0% to fully opaque at 50%, then stays opaque. Double-click or middle-click to reset to 50%; the setting is saved in Settings.ini.
-- **Power:** enable or bypass processing.
-- **Preset browser:** browse folders, favourites, save, copy/paste, and step through presets.
-
-  Preset SAVE and SAVE AS require confirmation before replacing an existing file. Right-click a preset for Copy, Paste and Delete; confirmed deletion moves the preset to the system Recycle Bin or Trash.
-- **Randomise (!!!):** generate new settings for the selected module’s visible, applicable rotary controls. Power, modes, inactive voices, master MIX/OUT, theme, sequencer, MIDI assignments, input gains, tuning reference and noise gate are unchanged. Feedback, voice levels, EQ boosts and wet blend use moderated random ranges.
-
-  This changes live parameter values, not the saved preset; use left double-click to restore individual saved values, or reload the preset to restore them all.
-
-- **SEQ:** show or hide the sequencer without changing its zoom or settings.
+### Processing behaviour and latency
 
 DE-ESS uses a stereo-linked, adjustable-width band detector with optional body-relative threshold adaptation and complementary band subtraction or broadband gain control, with no additional FFT or latency. The Gain Reduction meter measures the internal attenuation, before downstream modules and master MIX; in Split-band mode it is not the reduction of the entire signal.
 
-Its removed-signal monitor is routed through subsequent enabled modules; bypass those modules for isolated auditioning. The provisional serial order is DE-ESS → TUNE → PITCH → HARMONY → FREEZE → GRAIN → MORPH → VOCODER → FREQ → CHANNEL. TUNE analyses the original input. At full PITCH BLEND, correction and manual transposition share the selected lead engine.
+Its removed-signal monitor is routed through subsequent enabled modules; bypass those modules for isolated auditioning. The documented serial order is DE-ESS → TUNE → PITCH → HARMONY → FREEZE → GRAIN → MORPH → VOCODER → FREQ → CHANNEL. TUNE analyses the original input. At full PITCH BLEND, correction and manual transposition share the selected lead engine.
 
 At partial BLEND, a parallel correction-only reference is used when correction is active, so BLEND never removes tuning. At zero BLEND only the correction reference is audible. Both paths use the same fixed delay; the unused FFT sleeps after its transition. FEEDBACK uses a separate instance of the selected pitch engine only when needed and reapplies the manual interval, not the input tuning correction.
 
@@ -216,33 +345,27 @@ Changing band count or carrier mode can briefly reset filter/carrier state. Modu
 
 The compressor defaults to a −42 dB threshold, 8:1 ratio, 3 ms attack and 100 ms release; these settings are adjustable. Automatic makeup gain is retained. COMP blends the gain reduction and increases makeup gain; at zero it is transparent. All neutral or disabled settings skip processing after the short fade. No additional reported latency.
 
-## Reset individual controls
+### Reset individual controls
 
 Middle-click a rotary or slider (including the sequencer controls and individual target depth knobs) to restore its factory Init parameter value. Left-button double-click to restore its value from the current saved preset/state, falling back to the factory default if none is stored. THEME is a GUI-only setting and both gestures reset it to 50%.
 
 Resetting a linked sequencer range retains the normal range-link behaviour. These gestures do not reset the entire preset or alter other independent parameters.
 
-### Sequencer colour default
+#### Sequencer colour default
 
-The padlock to the right of the LUM label saves the current three-knob colour as the default in `Settings/SequencerColour.xml`. It lights yellow when the current colour matches the stored default and is locked. While lit, loading a Transform preset preserves the default colour. Clicking the lit lock unlocks it so presets can supply their own colours. Editing the colour away from the default extinguishes the lock; returning to the exact default lights it again. Clicking an unlit lock saves the current colour as the new default. New instances read that default; existing instances retain their own loaded default until recreated or explicitly changed. DAW project state restores the actual HSL values and the explicit unlock state, regardless of the current global default. A colour change does not write a file unless the padlock is clicked.
+The padlock to the right of the LUM label saves the current three-knob colour as the default in `Settings/SequencerColour.xml`. It lights yellow when the current colour matches the stored default and is locked. While lit, loading a Transform preset preserves the default colour. Clicking the lit lock unlocks it so presets can supply their own colours.
 
-## Component theme
+Editing the colour away from the default extinguishes the lock; returning to the exact default lights it again. Clicking an unlit lock saves the current colour as the new default. New instances read that default; existing instances retain their own loaded default until recreated or explicitly changed.
 
-The gear button beside the preset browser opens the floating Theme Editor. Select a colour role, edit its swatch or click the hex preview to type or paste a six-digit RGB code, and reset one or all roles. Load lists `.xml` themes in the Themes folder and nested subfolders. Save confirms and overwrites the associated theme; if no theme is associated, it opens Save As. Save As chooses a new destination. The floating editor follows GUI zoom. Set as Default writes `Settings/Theme.xml` for new instances. Themes are independent of presets, host state and the sequencer HSL colour controls. The THEME knob blends the artwork into the centre gradient (50%) and then into the right gradient (100%); both gradient endpoints are editable.
+DAW project state restores the actual HSL values and the explicit unlock state, regardless of the current global default. A colour change does not write a file unless the padlock is clicked.
 
-## MIDI Learn
+### Component theme
 
-MIDI Learn and existing assignments remain available when the plug-in’s own Power switch is off, as long as the host delivers MIDI CC messages. Native host bypass is separate; CCs are also captured in the bypass callback when the host invokes it. A host that suspends processing or stops forwarding MIDI while bypassed cannot be controlled by the plug-in.
+The gear button beside the preset browser opens the floating Theme Editor. Select a colour role, edit its swatch or click the hex preview to type or paste a six-digit RGB code, and reset one or all roles. Load lists `.xml` themes in the Themes folder and nested subfolders. Save confirms and overwrites the associated theme; if no theme is associated, it opens Save As.
 
-Click the MIDI socket icon immediately left of Random. Blue outlines show eligible visible parameters; click one and move an absolute MIDI CC controller. The CC number appears at the bottom centre of its outline. Right-click a highlighted control to remove its mapping. Click the icon again to exit Learn; assignments work with the editor closed.
+Save As chooses a new destination. The floating editor follows GUI zoom. Set as Default writes `Settings/Theme.xml` for new instances. Themes are independent of presets, host state and the sequencer HSL colour controls. The THEME knob blends the artwork into the centre gradient (50%) and then into the right gradient (100%); both gradient endpoints are editable.
 
-Assignments are omni-channel, one CC per parameter and one parameter per CC; reassigning either replaces its previous mapping. Channel-mode CCs 120–127 are reserved. Mappings are stored only in the individual plug-in instance’s DAW project state, never in sound presets or a global file. New instances and projects saved without mappings start unassigned. The old global `MidiLearn.ini` is ignored and left untouched. The host must deliver MIDI CC events to the plugin.
-
-Controller updates are coalesced on the message thread (approximately 60 Hz), not sample-accurate. WAVEFORM and USER can also be learned: CC values select items across the available list, and the chosen pattern replaces the current steps. USER uses the naturally sorted saved sequence files; an empty list does nothing. Repeated CC values in the same item do not reload a pattern. Selection works with the editor closed; the display synchronises when opened. A single 7-bit CC can address at most 128 distinct choices.
-
-The STEPS and GATE nudge arrow pairs can also be learned independently. Use absolute CC encoders: each one-unit change rotates the corresponding 32-cell pattern one cell, with wraparound. Learning sets the starting position without moving the pattern; restored assignments use the first received position as their baseline. MIDI Learn covers visible effect knobs, individual power controls, radio-choice groups, SCALE, standard parameter-backed sequencer controls and visible assigned target-depth knobs; GUI-only controls, HUE/SAT/LUM, step graph and compound polarity control are not included.
-
-## Sequencer and Gate
+### Sequencer and Gate
 
 The complete sequencer supports:
 
@@ -257,17 +380,53 @@ The complete sequencer supports:
 
 Drag an eligible parameter label to a target slot to assign it. MIX, OUT and existing sequencer controls remain targets; drag PITCH, FINE, FORMANT, AMOUNT or SPEED to assign the pitch and correction controls. PRESERVE, GLIDE, DETUNE, TRANSIENT, PITCH BLEND and PITCH FEEDBACK are additional continuous sequencer targets. All 24 HARMONY rotary controls can also be dragged to target slots.
 
-All nine FREQ knobs are targets, including MOD RATE, MOD DEPTH, PHASE and FB LP; The visible DELAY label targets free delay when SYNC is off and the note division when SYNC is on. All twelve FREEZE rotary controls are targets. All nine MORPH, seventeen VOCODER, seven DE-ESS and twelve CHANNEL rotary controls are targets.
+All nine FREQ knobs are targets, including MOD RATE, MOD DEPTH, PHASE and FB LP; The visible DELAY label targets free delay when SYNC is off and the note division when SYNC is on. All twelve FREEZE rotary controls are targets. All 22 underlying GRAIN parameters are also targets, including both density settings, sync and GLIDE.
+
+All nine MORPH, seventeen VOCODER, seven DE-ESS and twelve CHANNEL rotary controls are targets.
 
 SCALE, SIDEBAND, HARMONY MODE, FREQ SYNC/RELATIVE, MORPH MODE, FREEZE ALGORITHM/MODE/DIRECTION/VOICES, VOCODER CARRIER, and DE-ESS MODE/MONITOR are host-automatable choices rather than continuous sequencer targets. User sequences use the `.transformseq` extension; presets use `.transformpreset`.
 
-## Portable data
+### MIDI Learn
+
+MIDI Learn and existing assignments remain available when the plug-in’s own Power switch is off, as long as the host delivers MIDI CC messages. Native host bypass is separate; CCs are also captured in the bypass callback when the host invokes it. A host that suspends processing or stops forwarding MIDI while bypassed cannot be controlled by the plug-in.
+
+Click the MIDI socket icon immediately left of Random. Blue outlines show eligible visible parameters; click one and move an absolute MIDI CC controller. The CC number appears at the bottom centre of its outline. Right-click a highlighted control to remove its mapping. Click the icon again to exit Learn; assignments work with the editor closed.
+
+Assignments are omni-channel, one CC per parameter and one parameter per CC; reassigning either replaces its previous mapping. Channel-mode CCs 120–127 are reserved. Mappings are stored only in the individual plug-in instance’s DAW project state, never in sound presets or a global file. New instances and projects saved without mappings start unassigned.
+
+The old global `MidiLearn.ini` is ignored and left untouched. The host must deliver MIDI CC events to the plugin.
+
+Controller updates are coalesced on the message thread (approximately 60 Hz), not sample-accurate. WAVEFORM and USER can also be learned: CC values select items across the available list, and the chosen pattern replaces the current steps. USER uses the naturally sorted saved sequence files; an empty list does nothing.
+
+Repeated CC values in the same item do not reload a pattern. Selection works with the editor closed; the display synchronises when opened. A single 7-bit CC can address at most 128 distinct choices.
+
+The STEPS and GATE nudge arrow pairs can also be learned independently. Use absolute CC encoders: each one-unit change rotates the corresponding 32-cell pattern one cell, with wraparound. Learning sets the starting position without moving the pattern; restored assignments use the first received position as their baseline.
+
+MIDI Learn covers visible effect knobs, individual power controls, radio-choice groups, SCALE, standard parameter-backed sequencer controls and visible assigned target-depth knobs; GUI-only controls, HUE/SAT/LUM, step graph and compound polarity control are not included.
+
+### Portable data
 
 The running plugin creates its data directory beside its VST3 file or bundle. The name is derived from the compiled product name: `Transform_Data` for this project. Settings, Presets and Sequences are separate subfolders. The build does not create the data directory or install the plugin. Back up the data folder with the plugin.
 
+```text
+Transform_Data/
+├── Settings/
+│   ├── Theme.xml
+│   └── SequencerColour.xml
+├── Presets/       (.transformpreset)
+├── Sequences/     (.transformseq)
+└── Themes/        (.xml)
+```
+
+MIDI mappings are stored in individual DAW instances, not in this portable preset structure.
+
 ## Build
 
-Place the project at `_Projects\Transform` beside `_Projects\_Tools`. Supply your own `Resources\logo.png` in the project folder; Resources are intentionally excluded from source packages. The PNG is embedded at build time, retains its aspect ratio and transparency, and remains clickable for GUI Zoom. Rebuild after replacing it. The available logo area is 280 × 43 px at 100% zoom; larger artwork is scaled down to fit.
+The released VST3 does not require compilation. To build from source:
+
+Place the project at `_Projects\Transform` beside `_Projects\_Tools`. Supply your own `Resources\logo.png` in the project folder; Resources are intentionally excluded from source packages. The PNG is embedded at build time, retains its aspect ratio and transparency, and remains clickable for GUI Zoom. Rebuild after replacing it.
+
+The available logo area is 280 × 43 px at 100% zoom; larger artwork is scaled down to fit.
 
 For custom artwork, place `transform_background.jpg` in `Resources` before building. A 910 × 470 px image matches the combined main and sequencer surround at 100% zoom. Both panels use one shared mapping, clipped separately to preserve the gap. The JPEG is optional; if missing or unreadable, charcoal is used instead. Replace the JPEG and rebuild to test another image.
 
@@ -279,9 +438,9 @@ Double-click `- Build.bat`. The script expects:
 
 The portable binary is written to `dist\Transform.vst3`. If the build fails, send `Results.log`.
 
-## Interface validation
+## Testing
 
-Open a fresh instance of Transform. Confirm that the nine tabs select their own editor and the LEDs can be switched independently, including while another tab is selected. Save and reload a preset to verify power state persistence.
+Open a fresh instance of Transform. Confirm that the ten tabs select their own editor and the LEDs can be switched independently, including while another tab is selected. Save and reload a preset to verify power state persistence.
 
 With OUT at 0 dB, the sequencer gate inactive and PITCH, TUNE AMOUNT all harmony LEVELs at zero and FREQ SHIFT, OFFSET and FEEDBACK at zero, FREEZE, MORPH and VOCODER BLEND at zero, changing module power or MIX should not change the sound after host latency compensation. Check OUT, Power, the preset browser, zoom, MIX lock and sequencer separately.
 
@@ -305,13 +464,15 @@ For FREEZE, disable the other modules and set MIX and BLEND to 100%. Select Live
 
 Release it and play another note or chord; the same captured audio should remain available. Switch to Live and back to MIDI to capture a different passage. If the chosen region is quiet, move POSITION towards 0% or capture a louder passage. Test BLEND at zero for unprocessed audio and verify the twelve sequencer targets.
 
+For GRAIN, enable only GRAIN, set master and local MIX to 100%, allow the history to fill, and compare free/synced density, pitch, position, spray, reverse, feedback and GLIDE. Check the live graph, all 22 target parameters, preset recall and mono/stereo operation.
+
 For MORPH, disable the other effects, set MIX to 100%, enable MORPH and raise BLEND to 100%. Play a 220 Hz sine or sustained vocal. With HARMONICS and SUB at zero, the output is a tracked synthetic fundamental. Raise HARMONICS, then compare TIMBRE at 0 and 100; raise SUB to add a 110 Hz component to a 220 Hz input. Compare RESPONSE on fading notes.
 
 Check that BLEND at zero and module bypass return the original delayed signal. Compare DENSITY 1 and 16, SMEAR 0 and 100, MOD DEPTH 100 with varying MOD RATE, and all three modes. Test all nine sequencer assignments, preset recall and identical control/label/value tooltips.
 
 For VOCODER, disable the other effects, set global MIX and module BLEND to 100%, enable VOCODER and play a vocal recording. Choose Noise first to test without MIDI. For Saw/Pulse, route MIDI notes or a chord to Transform while the recording plays. For Sidechain, enable the optional input in the DAW and send an external synth or audio track to it.
 
-Try 8 and 48 bands, bandwidth at 50% and 200%, formant and UNVOICED at 0% and 100%. DETUNE applies to Saw/Pulse only; play a held chord and compare 0 ct with 100 ct. Check attack/release, width and noise; compare SHIFT and CONTOUR at their positive and negative extremes, COMPAND, HARMONIC and SUB at 0% and 100%, and MOD IN/CAR IN at different gain settings. set BLEND back to zero to confirm unchanged delayed audio.
+Try 8 and 48 bands, bandwidth at 50% and 200%, formant and UNVOICED at 0% and 100%. DETUNE applies to Saw/Pulse only; play a held chord and compare 0 ct with 100 ct. Check attack/release, width and noise; compare SHIFT and CONTOUR at their positive and negative extremes, COMPAND, HARMONIC and SUB at 0% and 100%, and MOD IN/CAR IN at different gain settings. Set BLEND back to zero to confirm unchanged delayed audio.
 
 Check preset recall and seventeen sequencer targets; select CARRIER with the radio LEDs and turn BANDS through all six counts. Verify matching label/control/value help.
 
@@ -323,18 +484,4 @@ For CHANNEL, enable its LED and set MIX to 100%. Raise COMP on a vocal or other 
 
 For dropdown validation, scroll each closed control in both directions over its value and arrow; discrete wheel events should move one item without skipping, stopping at either end. Smooth touchpad input accumulates small deltas; inertial events are ignored.
 
-### FREEZE creative algorithms
-
-Granular is the original overlapping-grain engine. Micro-loop captures a small waveform from the recent input on each MIDI note and repeats it at the played note frequency (C4 in Live/Hold). For drum resynthesis, choose Micro-loop and MIDI, play a drum loop and send notes or chords to Transform. At BLEND and MIX 100%, only the generated sound is heard.
-
-FORMANT changes the source span inside the cycle, SMOOTH controls the overlap seam and softens upper harmonics, POSITION selects earlier audio, DRIFT varies the capture position on new captures, and ATTACK/RELEASE shape note fades. Live refreshes the waveform during input with smooth transitions; Hold sustains its first capture.
-
-Fresh notes may wait briefly for usable waveform material (up to about 20 ms of onset history, longer if there is not enough usable input). Try SMOOTH at 100%, FORMANT at 0 st and ATTACK/RELEASE at 15/40 ms for a softer initial sound. Switch algorithm or bypass/re-enable to start fresh. SIZE and DENSITY do not apply to Micro-loop.
-
-Shaker follows incoming audio without MIDI: PITCH tunes its noise band, SIZE sets collision decay, DENSITY sets collision rate, SMOOTH changes the band width, DRIFT varies stereo randomness, and ATTACK/RELEASE shape the amplitude follower. MODE, DIRECTION, FORMANT, POSITION and CAPTURE are not used by Shaker. In Shaker, the DENSITY values 2–8 correspond to increasing collision rates, not a literal grain count.
-
-Both new engines are independent creative implementations; neither is a clone of a third-party plugin. Changing algorithm resets capture and voice state.
-
-**Micro-loop MIDI voice modes:** Poly plays up to eight notes; Mono uses last-note priority and captures a fresh waveform when the selected note changes. Legato uses last-note priority but retains the waveform and amplitude envelope while notes overlap. Releasing the newest note returns to the most recently held note.
-
-GLIDE (0–500 ms) smooths pitch transitions between overlapping Mono or Legato notes; 0 ms switches immediately. The VOICES selector sits beneath MODE and is visible only when Micro-loop and MIDI are selected. GLIDE remains dimmed outside Mono and Legato Micro-loop MIDI operation. DIRECTION is grouped with ALGORITHM. Changing voice mode clears held notes and requires a new note-on.
+See [Changelog.md](Changelog.md) for development history.
