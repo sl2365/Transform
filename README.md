@@ -15,7 +15,7 @@
 
 # Introduction
 
-**Transform** is a Windows x64 VST3 pitch, voice and creative sound manipulation plugin by Dead Channel Audio. Its ten independently switchable modules share a contextual editor, MIX/OUT controls and a complete 32-step sequencer. TUNE provides monophonic pitch detection, a chromatic tuner and scale-based pitch correction.
+**Transform** is a Windows x64 VST3 pitch, voice and creative sound manipulation plugin by Dead Channel Audio. Its ten independently switchable modules share a contextual editor, MIX/OUT controls and three independent 32-step sequencers with a shared Gate. TUNE provides monophonic pitch detection, a chromatic tuner and scale-based pitch correction.
 
 PITCH provides seven source-optimised and creative pitch modes (Chords, Vocal, Granular, Bass, Beats, Textures and Alternator), with independent formant shifting in Chords mode. HARMONY adds up to four parallel interval voices. FREQ provides stereo frequency shifting, modulation, tempo-synced filtered feedback and ring modulation.
 
@@ -85,7 +85,7 @@ flowchart TD
     X --> O[Output]
 ```
 
-The sequencer modulates eligible parameters independently of the audio chain. Its gate can be routed to Input, Effect, Output or Off.
+The sequencer modulates eligible parameters independently of the audio chain. The independent Gate can be routed to Input, Effect, Output or Off, even with all three modulation sequencers disabled.
 
 ### Interface
 
@@ -97,16 +97,16 @@ The sequencer modulates eligible parameters independently of the audio chain. It
   Selected tabs are gold; unselected tabs are grey, independently of the aqua LEDs.
 
 - **MIX / OUT:** blend the dry and processed signals and adjust output level. MIX is displayed from -100% (dry) through 0% (equal blend) to 100% (wet); the underlying 0–100 parameter and DSP remain unchanged. The Mix Lock preserves the Mix setting when loading presets.
-- **THEME:** 0% shows the optional background artwork, 50% is plain charcoal and 100% is dark petrol green (RGB 12, 67, 70). The colour bar fades in from transparent at 0% to fully opaque at 50%, then stays opaque. Double-click or middle-click to reset to 50%; the setting is saved in Settings.ini.
+- **THEME:** 0% shows the optional background artwork, 50% blends it equally with the selected right gradient and 100% shows only that gradient. The 7 px colour bar stays fully opaque at all settings unless Hide Bar is selected in the Theme Editor. Double-click or middle-click resets to 50%. The knob and bar visibility are saved with the complete global theme.
 - **Power:** enable or bypass processing.
-- **Preset browser:** browse folders, favourites, save, copy/paste, and step through presets.
+- **Preset browser:** browse folders, favourites, save, copy/paste, and step through presets. The plugin creates `Default/INIT.transformpreset` from its factory defaults if it does not exist; an existing INIT is never overwritten.
 
   Preset SAVE and SAVE AS require confirmation before replacing an existing file. Right-click a preset for Copy, Paste and Delete; confirmed deletion moves the preset to the system Recycle Bin or Trash.
 - **Randomise (!!!):** generate new settings for the selected module’s visible, applicable rotary controls. Power, modes, inactive voices, master MIX/OUT, theme, sequencer, MIDI assignments, input gains, tuning reference and noise gate are unchanged. Feedback, voice levels, EQ boosts and wet blend use moderated random ranges.
 
   This changes live parameter values, not the saved preset; use left double-click to restore individual saved values, or reload the preset to restore them all.
 
-- **SEQ:** show or hide the sequencer without changing its zoom or settings.
+- **SEQ:** click the caption to show or hide the sequencer without changing its zoom or settings. The separate green LED is the master power for all three modulation banks; Gate remains independent.
 
 ### TUNE
 
@@ -351,38 +351,32 @@ Middle-click a rotary or slider (including the sequencer controls and individual
 
 Resetting a linked sequencer range retains the normal range-link behaviour. These gestures do not reset the entire preset or alter other independent parameters.
 
-#### Sequencer colour default
-
-The padlock to the right of the LUM label saves the current three-knob colour as the default in `Settings/SequencerColour.xml`. It lights yellow when the current colour matches the stored default and is locked. While lit, loading a Transform preset preserves the default colour. Clicking the lit lock unlocks it so presets can supply their own colours.
-
-Editing the colour away from the default extinguishes the lock; returning to the exact default lights it again. Clicking an unlit lock saves the current colour as the new default. New instances read that default; existing instances retain their own loaded default until recreated or explicitly changed.
-
-DAW project state restores the actual HSL values and the explicit unlock state, regardless of the current global default. A colour change does not write a file unless the padlock is clicked.
-
 ### Component theme
 
 The gear button beside the preset browser opens the floating Theme Editor. Select a colour role, edit its swatch or click the hex preview to type or paste a six-digit RGB code, and reset one or all roles. Load lists `.xml` themes in the Themes folder and nested subfolders. Save confirms and overwrites the associated theme; if no theme is associated, it opens Save As.
 
-Save As chooses a new destination. The floating editor follows GUI zoom. Set as Default writes `Settings/Theme.xml` for new instances. Themes are independent of presets, host state and the sequencer HSL colour controls. The THEME knob blends the artwork into the centre gradient (50%) and then into the right gradient (100%); both gradient endpoints are editable.
+Save As chooses a new destination. The floating editor follows GUI zoom. Set as Default writes `Settings/Theme.xml`. The complete active theme is global to Transform: all instances use the same 41 colour roles, THEME knob position and Hide Bar setting, and `Settings/ActiveTheme.xml` restores the last-used theme when a host is restarted. Selecting or editing a theme updates the active snapshot, never the named theme itself unless Save is explicitly confirmed. Sound presets and DAW projects cannot override the global visual theme. Older themes with omitted roles or settings use factory defaults (50% THEME and visible bar).
+
+Select Right gradient top / colour bar to access Hide Bar in the upper-right of the editor. Hiding the bar does not change the gradient or the target Depth and Phase accents. The three Sequencer colour roles replace the former sound-preset HUE/SAT/LUM controls; Gate steps follow Sequencer 1.
 
 ### Sequencer and Gate
 
 The complete sequencer supports:
 
-- 32 steps and 16 drag-and-drop target slots, with individual enable and depth.
-- Host Sync or MIDI triggering; direction menu: Bounce, Loop, Once, Played, Random and Reverse. ONCE retriggers on each MIDI note-on and stops at the end of the selected range; modulation returns to its base values and the gate opens.
-- Unipolar +, Bipolar and Unipolar - movement; Start/End, linked range, Attack, Release, Depth and Offset. DEPTH and OFFSET are small bipolar knobs. DEPTH contracts toward neutral on the left and expands toward full scale on the right; returning to zero restores the stored shape without rewriting steps.
-- Scroll over a step to edit its value; the visible bar moves in the wheel direction in every polarity. Hover or edit to show its value in the information strip. Hold Shift before dragging or while scrolling a rotary, step or target depth for one-fifth sensitivity.
-- The green LED on the collapsed SEQ button controls the same parameter as the panel ON LED. Click the text to expand or collapse; HOST SYNC uses an orange LED.
-- Generated waveforms, saved user sequences, colour adjustments and animated controls. WAVEFORM and USER display the last selected item; use the mouse wheel to step through available choices. The first downwards/upwards wheel step from the placeholder selects the first/last item respectively.
-- Off, Short, Long and Rest gate states, independent gate lengths, nudging and randomisation.
-- Gate routing: Input, Effect, Output or Off.
+- Three independent simultaneous modulation banks, each with 32 steps and 16 drag-and-drop target slots. SEQ 1/2/3 radios select the bank to edit; the separate green LEDs enable individual banks. The master SEQ LED enables or disables modulation for all three. Init is Sine in all banks, with SEQ 1 and master on.
+- Host Sync or MIDI triggering; direction menu: Bounce, Forward, Once, Played, Random and Reverse. ONCE retriggers on each MIDI note-on and stops after the selected range without wrapping.
+- Unipolar +, Bipolar and Unipolar - movement; Start/End, linked range, SQ ATT, SQ REL, Depth and Offset. DEPTH and OFFSET are small bipolar knobs. DEPTH contracts toward neutral on the left and expands toward full scale on the right; returning to zero restores the stored shape without rewriting steps.
+- Scroll over a step to edit its value; the visible bar moves in the wheel direction in every polarity. Hover or edit to show its value in the information strip. Hold Shift before dragging or while scrolling a rotary, step or target dial for one-fifth sensitivity.
+- Each target has independent enable, Depth and Phase (0–360 degrees). A parameter can be assigned to only one bank/slot at a time; dropping a parameter owned by another bank offers Keep or Move, retaining its depth, phase and enabled state when moved.
+- Generated waveforms, saved user sequences and animated controls. WAVEFORM and USER display the last selected item; use the mouse wheel to step through available choices. The first downwards/upwards wheel step from the placeholder selects the first/last item respectively.
+- Shared Gate modes: Off, Input, Effect, Output. Gate runs independently of all modulation power switches using SEQ 1's timing, with its own step marker. Off, Short, Long and Rest are gate step states; SHORT and LONG control pulse lengths.
+- GT ATT and GT REL control the independent smooth Gate envelope (1–100 ms, default 2 ms each). Gate route changes return the outgoing route smoothly to unity. INPUT affects the wet input, EFFECT the processed wet signal before MIX, and OUTPUT the combined output after MIX/OUT. When Gate is OFF its controls dim but remain editable; one-shot playback returns Gate to open.
 
 Drag an eligible parameter label to a target slot to assign it. MIX, OUT and existing sequencer controls remain targets; drag PITCH, FINE, FORMANT, AMOUNT or SPEED to assign the pitch and correction controls. PRESERVE, GLIDE, DETUNE, TRANSIENT, PITCH BLEND and PITCH FEEDBACK are additional continuous sequencer targets. All 24 HARMONY rotary controls can also be dragged to target slots.
 
 All nine FREQ knobs are targets, including MOD RATE, MOD DEPTH, PHASE and FB LP; The visible DELAY label targets free delay when SYNC is off and the note division when SYNC is on. All twelve FREEZE rotary controls are targets. All 22 underlying GRAIN parameters are also targets, including both density settings, sync and GLIDE.
 
-All nine MORPH, seventeen VOCODER, seven DE-ESS and twelve CHANNEL rotary controls are targets.
+All nine MORPH, seventeen VOCODER, seven DE-ESS and twelve CHANNEL rotary controls are targets. All 138 original destinations retain their indices; the twelve additional bank-control targets and two Gate envelope targets bring the total to 152.
 
 SCALE, SIDEBAND, HARMONY MODE, FREQ SYNC/RELATIVE, MORPH MODE, FREEZE ALGORITHM/MODE/DIRECTION/VOICES, VOCODER CARRIER, and DE-ESS MODE/MONITOR are host-automatable choices rather than continuous sequencer targets. User sequences use the `.transformseq` extension; presets use `.transformpreset`.
 
@@ -402,7 +396,7 @@ Repeated CC values in the same item do not reload a pattern. Selection works wit
 
 The STEPS and GATE nudge arrow pairs can also be learned independently. Use absolute CC encoders: each one-unit change rotates the corresponding 32-cell pattern one cell, with wraparound. Learning sets the starting position without moving the pattern; restored assignments use the first received position as their baseline.
 
-MIDI Learn covers visible effect knobs, individual power controls, radio-choice groups, SCALE, standard parameter-backed sequencer controls and visible assigned target-depth knobs; GUI-only controls, HUE/SAT/LUM, step graph and compound polarity control are not included.
+MIDI Learn covers visible effect knobs, individual power controls, radio-choice groups, SCALE, standard parameter-backed sequencer controls and visible assigned target-depth knobs; GUI-only controls, the step graph and compound polarity control are not included. Structural target assignments are not MIDI-learnable; bank power, target Depth/Phase and Gate attack/release are supported.
 
 ### Portable data
 
@@ -412,8 +406,9 @@ The running plugin creates its data directory beside its VST3 file or bundle. Th
 Transform_Data/
 ├── Settings/
 │   ├── Theme.xml
-│   └── SequencerColour.xml
+│   └── ActiveTheme.xml
 ├── Presets/       (.transformpreset)
+│   └── Default/INIT.transformpreset
 ├── Sequences/     (.transformseq)
 └── Themes/        (.xml)
 ```
@@ -428,7 +423,7 @@ Place the project at `_Projects\Transform` beside `_Projects\_Tools`. Supply you
 
 The available logo area is 280 × 43 px at 100% zoom; larger artwork is scaled down to fit.
 
-For custom artwork, place `transform_background.jpg` in `Resources` before building. A 910 × 470 px image matches the combined main and sequencer surround at 100% zoom. Both panels use one shared mapping, clipped separately to preserve the gap. The JPEG is optional; if missing or unreadable, charcoal is used instead. Replace the JPEG and rebuild to test another image.
+For custom artwork, place `background.png` in `Resources` before building. If it is absent, the existing `transform_background.jpg` filename remains supported. A 910 × 470 px image matches the combined main and sequencer surround at 100% zoom. Both panels use one shared mapping, clipped separately to preserve the gap. If artwork is missing or unreadable, the selected gradient is used throughout. Replace the image and rebuild to test another image.
 
 Double-click `- Build.bat`. The script expects:
 
@@ -458,7 +453,7 @@ Play a 440 Hz sine tone and set SHIFT to +100 Hz: Upper produces 540 Hz, Lower p
 
 Verify sequencer assignments, preset recall, SIDEBAND radio selection, the green SYNC LED, both DELAY readouts and bypass.
 
-Presets and host state use the current schema; earlier unreleased development builds are not migrated.
+Presets and host state write schema 10. Verified schema 9 presets and projects load by stable parameter ID, preserving the original 138 target choices and filling missing fields from factory defaults. Other unverified schemas are rejected. Older files are not rewritten on load. New sound presets never store MIDI mappings or instance zoom.
 
 For FREEZE, disable the other modules and set MIX and BLEND to 100%. Select Live, play audio, set PITCH to +12 st and compare with the original. Try SIZE at 20 and 300 ms, and reverse playback. With audio playing, switch from Live to Hold and adjust PITCH and POSITION; return to Live to release the snapshot. For MIDI, select MIDI and play an audible passage into Transform before holding a note.
 
@@ -481,6 +476,8 @@ For DE-ESS, set MIX to 100%, enable only this module, play speech with strong S 
 Return MONITOR to Normal for normal use.
 
 For CHANNEL, enable its LED and set MIX to 100%. Raise COMP on a vocal or other dynamic signal and compare quiet and loud passages, raise GATE on quiet noise between words, or adjust LOW CUT and the three tonal bands. Raise PRESENCE for upper-mid clarity. All twelve CHANNEL controls are sequencer targets. Restore the neutral settings to check transparent audio.
+
+For the shared sequencer, check all three banks individually and simultaneously; verify Phase, target Keep/Move, independent power, marker alignment and ONCE. With the master and all banks off, enable Gate and test all routes, attack/release and live switching. Confirm INIT contains factory defaults and is not overwritten, and that themes persist in newly opened instances and after host restart.
 
 For dropdown validation, scroll each closed control in both directions over its value and arrow; discrete wheel events should move one item without skipping, stopping at either end. Smooth touchpad input accumulates small deltas; inertial events are ignored.
 

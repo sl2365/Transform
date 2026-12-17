@@ -1,5 +1,18 @@
 # Transform Changelog
 
+## 1.48.0 — Template v0.1.80 sequencer, Gate and complete global themes — 17 December 2026
+
+- Transfer Template's three-bank sequencer and shared panel geometry, bank power and Sine defaults, per-target Depth/Phase, exclusive ownership and Keep/Move transfer, independent Gate clock and coherent markers.
+- Add 1–100 ms GT ATT/GT REL and the exact two-stage S-shaped route envelopes, smooth outgoing route fades, dimming and consistent USER/arrow rendering. Preserve the ten effect engines and their existing controls and 8 px module power LEDs.
+- Preserve all 138 original target choices and append 14 shared destinations (152 total). Adopt the Template compatible-state loader, schema 10, and verified schema 9 compatibility; preserve per-instance MIDI/zoom/module state and factory-complete INIT without overwriting existing files.
+- Adopt Template's full-range artwork/gradient blend, outline-free 7 px bar, Hide Bar and fixed bank colours; prefer Resources/background.png, with existing JPEG fallback.
+- Use Simulant's complete global active-theme store, including named association, all colours, THEME position and Hide Bar; named files only change on explicit Save. Restore the active theme for new instances and after host restart.
+- Retain the user's current README layout and update applicable guidance. Source comparison and standalone shared sequencer/Gate tests passed; Windows/JUCE build and DAW validation outstanding.
+
+## 1.47.6 — FX power LED size — 12 December 2026
+
+- Reduce all ten effect-tab power LEDs from 9 px to 8 px using one shared diameter for drawing and hit-testing. Preserve tab geometry, fonts, colours, glow and power behaviour. No DSP or state schema changes.
+
 ## 1.47.5 — GRAIN sync heading, triplets and full help names — 12 December 2026
 
 - Give the S heading explicit padding-free bounds and disable horizontal compression. Measure full GRAIN captions including their drag marker and reserve sufficient space at native font size.

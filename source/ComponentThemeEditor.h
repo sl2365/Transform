@@ -60,6 +60,25 @@ public:
         setColour(juce::Slider::textBoxBackgroundColourId,colour(p,inset));
         setColour(juce::Slider::textBoxOutlineColourId,colour(p,border));
     }
+    void drawToggleButton(juce::Graphics& g,juce::ToggleButton& button,bool highlighted,bool down) override
+    {
+        const auto square=juce::Rectangle<float>(1.f,(static_cast<float>(button.getHeight())-12.f)*.5f,12.f,12.f);
+        g.setColour(colour(palette,button.getToggleState()?activeFill:inset));
+        g.fillRoundedRectangle(square,2.f);
+        g.setColour(colour(palette,highlighted||down?accent:headerBorder));
+        g.drawRoundedRectangle(square.reduced(.5f),1.5f,1.f);
+        if(button.getToggleState())
+        {
+            juce::Path tick;
+            tick.startNewSubPath(square.getX()+2.5f,square.getCentreY());
+            tick.lineTo(square.getX()+5.f,square.getBottom()-3.f);
+            tick.lineTo(square.getRight()-2.f,square.getY()+3.f);
+            g.setColour(colour(palette,active));
+            g.strokePath(tick,juce::PathStrokeType(1.5f));
+        }
+        textAt(g,button.getButtonText(),{19,0,button.getWidth()-19,button.getHeight()},
+               colour(palette,value),12.5f,true,juce::Justification::centredLeft);
+    }
     juce::Font getPopupMenuFont() override { return juce::LookAndFeel_V4::getPopupMenuFont(); }
     void drawPopupMenuBackground(juce::Graphics& g,int w,int h) override
     { g.fillAll(colour(palette,inset)); g.setColour(colour(palette,accent)); g.drawRect(0,0,w,h,1); }
@@ -113,7 +132,7 @@ inline void drawGearIcon(juce::Graphics& g, juce::Rectangle<float> bounds)
 }
 
 // SV-Sampler's 590 x 420 floating theme window, extracted from its canvas.
-// Palette/file association belong to the processor; the UI and callbacks to the editor.
+// Palette/file association belong to the global theme store; UI and callbacks to the editor.
 class ComponentThemeEditor final : public juce::Component, private juce::ChangeListener, private juce::ListBoxModel
 {
 public:
@@ -146,12 +165,16 @@ public:
         hexEditor.onReturnKey=[this] { finishHex(); };
         hexEditor.onEscapeKey=[this] { finishHex(); };
         hexEditor.onFocusLost=[this] { finishHex(); };
+        scaledControls.addChildComponent(hideBar);
+        hideBar.setClickingTogglesState(true);
+        hideBar.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        hideBar.onClick=[this] { palette.hideBar=hideBar.getToggleState(); changedPalette(); };
         roleList.selectRow(0);
         for(auto* b:{&resetOne,&resetAll,&saveDefault,&load,&save,&saveAs,&close}) scaledControls.addAndMakeVisible(*b);
         picker.addChangeListener(this);
         resetOne.onClick=[this] { palette[selected()]=roles[selected()].factory; changedPalette(); };
-        resetAll.onClick=[this] { palette=factoryPalette(); changedPalette(); };
-        saveDefault.onClick=[this] { report(writeTheme(settingsDirectory.getChildFile("Theme.xml"),palette)?"Default colours saved for new instances.":"Unable to save default colours."); };
+        resetAll.onClick=[this] { palette=factoryPalette(); palette.themePercent=50.0; changedPalette(); };
+        saveDefault.onClick=[this] { report(writeTheme(settingsDirectory.getChildFile("Theme.xml"),palette)?"Default theme saved.":"Unable to save default colours."); };
         load.onClick=[this] { showThemeMenu(); }; save.onClick=[this] { saveFile(false); }; saveAs.onClick=[this] { saveFile(true); };
         close.onClick=[this] { show(false); };
         setMouseClickGrabsKeyboardFocus(false); setSize(designWidth,designHeight); setVisible(false);
@@ -160,6 +183,7 @@ public:
     {
         closing=true;
         hexPreview.onEdit=nullptr;
+        hideBar.onClick=nullptr;
         hexEditor.onTextChange=nullptr; hexEditor.onReturnKey=nullptr;
         hexEditor.onEscapeKey=nullptr; hexEditor.onFocusLost=nullptr;
         picker.removeChangeListener(this); roleList.setModel(nullptr);
@@ -199,6 +223,9 @@ public:
     void refresh(bool keepHexText=false)
     {
         look.update(palette);
+        hideBar.setVisible(selected()==effectTop);
+        hideBar.setToggleState(palette.hideBar,juce::dontSendNotification);
+        hideBar.repaint();
         picker.setCurrentColour(juce::Colour(palette[selected()]),juce::dontSendNotification);
         const auto previewColour=juce::Colour(palette[selected()]);
         const auto ink=previewColour.contrasting();
@@ -226,7 +253,8 @@ public:
         textAt(g,"THEME EDITOR",{12,4,220,25},colour(palette,value),13,true,juce::Justification::centredLeft);
         textAt(g,"COMPONENTS",{12,34,224,15},colour(palette,text),10,true,juce::Justification::centredLeft);
         panelAt(g,{246,30,340,386},palette,panel,4.f);
-        textAt(g,roles[selected()].title,{258,34,316,30},colour(palette,value),13,true,juce::Justification::centredLeft);
+        textAt(g,roles[selected()].title,{258,34,selected()==effectTop?224:316,30},
+               colour(palette,value),13,true,juce::Justification::centredLeft);
     }
     void resized() override
     {
@@ -235,6 +263,7 @@ public:
         scaledControls.setTransform(juce::AffineTransform::scale(zoomScale));
         roleList.setBounds(12,51,224,357); picker.setBounds(254,74,324,264);
         // Native ColourSelector uses a 4 px inset and a 30 px preview at this size.
+        hideBar.setBounds(488,39,86,20);
         hexPreview.setBounds(258,78,316,30);
         hexEditor.setBounds(hexPreview.getLocalBounds());
         resetOne.setBounds(258,348,100,27); resetAll.setBounds(364,348,86,27); saveDefault.setBounds(456,348,118,27);
@@ -323,13 +352,15 @@ private:
     }
     void commitFile(const juce::File& file)
     {
-        if(writeTheme(file,palette)) { themeFile=file; report("Saved "+file.getFileName()); }
+        if(writeTheme(file,palette)) { themeFile=file; changedPalette(); report("Saved "+file.getFileName()); }
         else report("Unable to save file.");
     }
     void confirmSave(juce::File file, bool confirmEvenIfMissing=false)
     {
         if(closing || overwriteWindow || file==juce::File{}) return;
         file=file.withFileExtension(".xml");
+        if(file==settingsDirectory.getChildFile("ActiveTheme.xml") || file==settingsDirectory.getChildFile("Theme.xml"))
+        { report("Choose a named theme file; use Set as Default for the default theme."); return; }
         if(!file.exists() && !confirmEvenIfMissing) { commitFile(file); return; }
         if(file.exists() && !file.existsAsFile()) { report("The destination is not a file."); return; }
         const bool replacing=file.existsAsFile();
@@ -434,6 +465,7 @@ private:
     juce::ListBox roleList; ThemeColourSelector picker; ThemeHexPreview hexPreview; juce::TextEditor hexEditor;
     std::size_t editingRole=0;
     std::optional<std::uint32_t> copiedColour;
+    juce::ToggleButton hideBar{"Hide Bar"};
     juce::TextButton resetOne{"Reset colour"},resetAll{"Reset all"},saveDefault{"Set as Default"},load{"Load"},save{"Save"},saveAs{"Save As"},close{"Close"};
     std::unique_ptr<juce::FileChooser> chooser; std::unique_ptr<juce::AlertWindow> overwriteWindow;
     bool moving=false,closing=false,externalDialogActive=false,themeMenuOpen=false; juce::Point<int> dragOffset;

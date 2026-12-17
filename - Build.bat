@@ -25,7 +25,7 @@ set "BUNDLE_BINARY=%BUILD_DIR%\Transform_artefacts\Release\VST3\Transform.vst3\C
 set "FINAL_PLUGIN=%DIST_DIR%\Transform.vst3"
 
 echo.
-echo Transform 64-bit VST3 - v1.47.5 Build
+echo Transform 64-bit VST3 - v1.48.0 Build
 echo ======================================
 echo.
 
@@ -41,7 +41,7 @@ echo.
 echo [1/4] Checking requirements...
 if not exist "%CMAKE_EXE%" goto :missing_cmake
 if not exist "%JUCE_CMAKE%" goto :missing_juce
-for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h TransformModules.h TransformGrain.h TransformSequencer.h SharedHeaderLayout.h SortedChoiceAttachment.h) do (
+for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h TransformModules.h TransformGrain.h TransformSequencer.h SharedHeaderLayout.h SortedChoiceAttachment.h ThemePalette.h ComponentThemeEditor.h ThemeBackdrop.h SharedThemeStore.h PresetStateCompatibility.h SequencerTargetOwnership.h) do (
     if not exist "%SOURCE_DIR%\%%F" goto :missing_source
 )
 if not exist "%PROJECT_ROOT%Resources\logo.png" goto :missing_logo

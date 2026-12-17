@@ -2,9 +2,12 @@
 #include <JuceHeader.h>
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <charconv>
+#include <cmath>
 
 // The SV-Sampler component-palette engine, with Template-specific semantic roles.
-// Keep these independent of APVTS, host state, the artwork blend and sequencer HSL.
+// Complete theme values, independent of APVTS, DAW project and sound preset state.
 namespace templateTheme
 {
 enum Role : std::size_t { background, panel, inset, border, text, value, track, knob,
@@ -12,8 +15,8 @@ enum Role : std::size_t { background, panel, inset, border, text, value, track, 
     headerFill, headerBorder, activeFill, menuBackground, menuHighlight,
     comboBackground, browserBackground, gridBackground, gateBackground, gridLine,
     targetRow, targetKnob, learnOutline, learnArmed, learnBadge, learnBadgeBorder,
-    information, effectAccent, surroundTop, surroundBottom, mainPanelBackground, sequencerPanelBackground,
-    effectTop, effectBottom, count };
+    information, effectAccent, mainPanelBackground, sequencerPanelBackground,
+    effectTop, effectBottom, sequencer1, sequencer2, sequencer3, count };
 struct RoleInfo { const char* key; const char* title; std::uint32_t factory; };
 inline const std::array<RoleInfo, count> roles {{
     {"background", "Window background", 0xff1b2026},
@@ -50,14 +53,22 @@ inline const std::array<RoleInfo, count> roles {{
     {"learnBadgeBorder", "MIDI Learn badge outline", 0xffa8d8ff},
     {"information", "Information strip / fallback logo", 0xffd3d3d3},
     {"effectAccent", "Effect accent / popup borders", 0xff0c4346},
-    {"surroundTop", "Centre gradient top", juce::Colour(0xff24292f).brighter(0.18f).getARGB()},
-    {"surroundBottom", "Centre gradient bottom", juce::Colour(0xff24292f).darker(0.18f).getARGB()},
     {"mainPanelBackground", "Main control panel backgrounds", 0xff171b20},
     {"sequencerPanelBackground", "Sequencer panel backgrounds", 0xff171b20},
     {"effectTop", "Right gradient top / colour bar", juce::Colour(0xff0c4346).brighter(0.25f).getARGB()},
-    {"effectBottom", "Right gradient bottom", juce::Colour(0xff0c4346).darker(0.25f).getARGB()}
+    {"effectBottom", "Right gradient bottom", juce::Colour(0xff0c4346).darker(0.25f).getARGB()},
+    {"sequencer1", "Sequencer 1", 0xff65cbb9},
+    {"sequencer2", "Sequencer 2", 0xff8d9de0},
+    {"sequencer3", "Sequencer 3", 0xffdb82af}
 }};
-using Palette = std::array<std::uint32_t, count>;
+struct Palette
+{
+    std::array<std::uint32_t, count> colours {};
+    std::optional<double> themePercent; // Legacy XML with no position uses the 50% factory value.
+    bool hideBar = false; // Visual theme preference, not a sound/DAW parameter.
+    std::uint32_t& operator[](std::size_t i) noexcept { return colours[i]; }
+    const std::uint32_t& operator[](std::size_t i) const noexcept { return colours[i]; }
+};
 inline Palette factoryPalette() noexcept
 {
     Palette p{};
@@ -81,7 +92,6 @@ inline juce::Colour mapColour(const Palette& p, juce::Colour factory)
         if (rgb==roles[i].factory) return resolve(p,static_cast<Role>(i),factory);
     switch(rgb)
     {
-        case 0xff34d6c6: return resolve(p,power,factory);
         case 0xff25292e: case 0xff555b63: return resolve(p,track,factory);
         case 0xff202328: case 0xff24282e: return resolve(p,knob,factory);
         case 0xff596069: case 0xff69717b: case 0xff41474e: return resolve(p,headerBorder,factory);
@@ -93,7 +103,9 @@ inline juce::Colour mapColour(const Palette& p, juce::Colour factory)
         default: return factory;
     }
 }
-// Instance-owned palette provider; no global mutable GUI state.
+inline Role sequencerRole(int bank) noexcept
+{ return static_cast<Role>(static_cast<std::size_t>(sequencer1) + static_cast<std::size_t>(juce::jlimit(0, 2, bank))); }
+// GUI-owned provider; the underlying live theme is shared across Simulant instances.
 struct PaletteProvider
 {
     virtual ~PaletteProvider() = default;
@@ -112,26 +124,66 @@ inline juce::Colour ink(juce::Component& component, juce::Colour factory)
 inline juce::Colour ink(juce::TreeViewItem& item, juce::Colour factory)
 { if (auto* view=item.getOwnerView()) return ink(*view,factory); return factory; }
 
-// Same strict XML role validation and atomic file replacement as SV-Sampler.
-inline bool writeTheme(const juce::File& target,const Palette& palette)
+// Complete current XML on save; missing roles in older themes use factory colours.
+inline bool writeTheme(const juce::File& target,const Palette& palette,
+                       const juce::File* activeAssociation=nullptr)
 {
     if (target.getParentDirectory().createDirectory().failed()) return false;
     juce::XmlElement xml("ComponentTheme");
     for(std::size_t i=0;i<count;++i) xml.setAttribute(roles[i].key,juce::Colour(palette[i]).toString());
+    xml.setAttribute("hideBar",palette.hideBar ? 1 : 0);
+    xml.setAttribute("themePercent", palette.themePercent.value_or(50.0));
+    // Only the private active-theme snapshot includes its named-file association.
+    if (activeAssociation != nullptr && *activeAssociation != juce::File{})
+        xml.setAttribute("associatedThemePath", activeAssociation->getFullPathName());
     const juce::TemporaryFile temp(target);
     return temp.getFile().replaceWithText(xml.toString()) && temp.overwriteTargetFileWithTemporary();
 }
-inline bool readTheme(const juce::File& source,Palette& result)
+inline bool readTheme(const juce::File& source,Palette& result,
+                      juce::File* activeAssociation=nullptr)
 {
     if(!source.existsAsFile() || source.getSize()>65536) return false;
     const auto xml=juce::XmlDocument::parse(source);
     if(!xml || !xml->hasTagName("ComponentTheme")) return false;
     auto next=factoryPalette();
+    next.themePercent=50.0; // A full load never inherits fields from another theme.
+    bool found=false;
     for(std::size_t i=0;i<count;++i)
     {
+        if (!xml->hasAttribute(roles[i].key)) continue;
+        found=true;
         const auto s=xml->getStringAttribute(roles[i].key);
         if(s.length()!=8 || !s.containsOnly("0123456789abcdefABCDEF")) return false;
         next[i]=opaque(juce::Colour::fromString(s).getARGB());
+    }
+    if (!found) return false;
+    if (xml->hasAttribute("hideBar"))
+    {
+        const auto hidden=xml->getStringAttribute("hideBar");
+        if (hidden!="0" && hidden!="1") return false;
+        next.hideBar=(hidden=="1");
+    }
+    if (xml->hasAttribute("themePercent"))
+    {
+        const auto text=xml->getStringAttribute("themePercent");
+        const auto* begin=text.toRawUTF8();
+        const auto* end=begin+text.getNumBytesAsUTF8();
+        double value=0.0;
+        const auto parsed=std::from_chars(begin,end,value);
+        if (parsed.ec!=std::errc{} || parsed.ptr!=end || !std::isfinite(value) || value<0.0 || value>100.0) return false;
+        next.themePercent=value;
+    }
+    if (activeAssociation != nullptr)
+    {
+        *activeAssociation=juce::File{};
+        const auto path=xml->getStringAttribute("associatedThemePath");
+        if (path.isNotEmpty() && juce::File::isAbsolutePath(path))
+        {
+            const juce::File candidate(path);
+            if (candidate.hasFileExtension(".xml") && candidate.existsAsFile()
+                && candidate != source && candidate != source.getSiblingFile("Theme.xml"))
+                *activeAssociation=candidate;
+        }
     }
     result=next; return true;
 }

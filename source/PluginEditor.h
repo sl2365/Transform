@@ -229,6 +229,10 @@ private:
         const templateTheme::Palette& getThemePalette() const noexcept override { return *componentPalette; }
         juce::Label* createSliderTextBox(juce::Slider&) override;
         juce::Font getPopupMenuFont() override;
+        void drawLabel(juce::Graphics&, juce::Label&) override;
+        void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+        void positionComboBoxText(juce::ComboBox&, juce::Label&) override;
+        void drawComboBoxTextWhenNothingSelected(juce::Graphics&, juce::ComboBox&, juce::Label&) override;
         juce::Font getComboBoxFont(juce::ComboBox&) override;
         void drawRotarySlider(juce::Graphics&, int, int, int, int,
                               float, float, float, juce::Slider&) override;
@@ -251,14 +255,19 @@ private:
         {
             popupBorderColour = colour;
         }
-        juce::Colour getPopupBorderColour() const noexcept
+        void setPopupBorderColourProvider(std::function<juce::Colour()> provider)
         {
-            return popupBorderColour;
+            popupBorderColourProvider = std::move(provider);
+        }
+        juce::Colour getPopupBorderColour() const
+        {
+            return popupBorderColourProvider ? popupBorderColourProvider() : popupBorderColour;
         }
     private:
         templateTheme::Palette initialPalette = templateTheme::factoryPalette();
         const templateTheme::Palette* componentPalette = &initialPalette;
         juce::Colour popupBorderColour;
+        std::function<juce::Colour()> popupBorderColourProvider;
         bool useCompactPopupFont = false;
         bool useZoomPopup = false;
     };
@@ -427,7 +436,8 @@ private:
     juce::ToggleButton sequencerPowerButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sequencerPowerAttachment;
 
-    std::unique_ptr<SequencerPanel> sequencerPanel;
+    std::array<std::unique_ptr<SequencerPanel>, transform::sequencer::bankCount> sequencerPanels;
+    SequencerPanel* sequencerPanel = nullptr;
     std::unique_ptr<FolderTreeItem> presetFolderRoot;
     std::unique_ptr<juce::FileChooser> presetFileChooser;
     std::unique_ptr<juce::AlertWindow> presetFolderNameWindow;
@@ -458,7 +468,8 @@ private:
     void randomiseSelectedModule();
     void updateModuleStatus();
     juce::Colour filterAccent(int filterIndex) const;
-    float themeAmount() const;
+    juce::Colour colourBarColour() const;
+    void paintPanelSurround(juce::Graphics&, juce::Rectangle<float>, float globalY) const;
     void setPresetBrowserOpen(bool);
     void updatePresetBrowserVisibility();
     void rebuildPresetFolderTree();
@@ -505,6 +516,7 @@ private:
     bool zoomTrackingReady = false;
     int observedEditorWidth = designWidth;
 
+    std::uint64_t observedThemeRevision = 0;
     double observedThemeValue = 100.0;
     int stableSettingsTicks = 0;
     bool settingsDirty = false;
