@@ -92,6 +92,7 @@ void TransformAudioProcessor::stripInstanceProperties(juce::ValueTree& state)
     // Presets never carry instance-only UI state, even if externally edited.
     state.removeProperty("editorZoomPercent", nullptr);
     state.removeProperty("editorModule", nullptr);
+    state.removeProperty("waveAdvancedPage", nullptr);
 
 }
 
@@ -528,16 +529,62 @@ juce::Result TransformAudioProcessor::completeCompatibleState(juce::ValueTree& s
 {
     using namespace transform::sequencer;
     const auto module = state.getProperty("editorModule", 0);
+    const bool advancedPage=static_cast<bool>(state.getProperty("waveAdvancedPage", false));
+    const auto waveData=state.getProperty("userWaveData");
+    const auto waveName=state.getProperty("userWaveName");
+    if (state.hasProperty("userWaveData"))
+    {
+        transform::wavetable::Cycle cycle{};
+        if(!decodeUserWave(state,cycle))
+            return juce::Result::fail("Invalid embedded wavetable.");
+    }
+    // Translate the removed choice before the shared Template completion
+    // routine sees the current, shorter choice list. Validate the original
+    // value against its own schema; no old target is silently redirected.
+    double incomingSchema=0;
+    if(dca::presetState::number(state.getProperty("schemaVersion"),incomingSchema) && incomingSchema==16)
+    {
+        auto migrated=state.createCopy();
+        for(int i=0;i<migrated.getNumChildren();++i)
+        {
+            auto field=migrated.getChild(i);
+            if(!field.hasType("PARAM") || !isTargetAssignmentId(field.getProperty("id").toString()))continue;
+            double value=0;
+            if(!dca::presetState::number(field.getProperty("value"),value)
+                || value<0 || value>215 || std::floor(value)!=value)
+                return juce::Result::fail("Invalid schema 16 sequencer target.");
+            field.setProperty("value",migrateSchema16TargetChoice(static_cast<int>(value)),nullptr);
+        }
+        state=migrated;
+    }
     const auto result = dca::presetState::complete(state, factoryParameterState, parameters,
         stateSchemaVersion, bankCount, targetSlotCount, static_cast<int>(Waveform::sine),
         [](int schema)
         {
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 16) return 214; // already migrated above
+            if (schema == 15) return 208;
+            if (schema == 14) return 204;
+            if (schema == 13) return 199;
+            if (schema == 12 || schema == 11) return 182;
+            if (schema == 10) return 152;
             if (schema == 9) return 138;
             return -1;
         },
         isTargetAssignmentId, targetParameterId, juce::Identifier("editorZoomPercent"), hostState);
-    if (result.wasOk() && hostState) state.setProperty("editorModule", module, nullptr);
+    if (result.wasOk())
+    {
+        if(hostState)
+        {
+            state.setProperty("editorModule", module, nullptr);
+            state.setProperty("waveAdvancedPage", advancedPage, nullptr);
+        }
+        if(waveData.toString().isNotEmpty())
+        {
+            state.setProperty("userWaveData",waveData,nullptr);
+            state.setProperty("userWaveName",waveName.toString().substring(0,128),nullptr);
+        }
+    }
     return result;
 }
 
@@ -569,6 +616,7 @@ juce::Result TransformAudioProcessor::loadPresetFromFile(
     stripInstanceProperties(restored);
     const juce::ScopedLock lock(midiStateLock);
     setSavedParameterState(restored);
+    restoreUserWave(restored);
     parameters.replaceState(restored);
     for (int bank = 0; bank < transform::sequencer::bankCount; ++bank)
     {
@@ -577,6 +625,87 @@ juce::Result TransformAudioProcessor::loadPresetFromFile(
     }
     parameters.state.setProperty(
         "currentPresetPath", presetFile.getFullPathName(), nullptr);
+    return juce::Result::ok();
+}
+
+bool TransformAudioProcessor::decodeUserWave(const juce::ValueTree& state, transform::wavetable::Cycle& result)
+{
+    if(!state.hasProperty("userWaveData"))
+    {
+        result=transform::wavetable::factoryCycle(transform::wavetable::sineWave);
+        return true;
+    }
+    const auto encoded=state.getProperty("userWaveData").toString();
+    if(encoded.length()!=transform::wavetable::cycleSize*4)return false;
+    const auto bytes=encoded.toStdString();
+    return transform::wavetable::decodeCycle(bytes.data(),bytes.size(),result);
+}
+
+void TransformAudioProcessor::restoreUserWave(const juce::ValueTree& state)
+{
+    transform::wavetable::Cycle samples{};
+    if(decodeUserWave(state,samples))
+        moduleChain.setUserWave(transform::wavetable::analyseCycle(samples));
+}
+
+juce::String TransformAudioProcessor::getUserWaveName() const
+{
+    const juce::ScopedLock lock(midiStateLock);
+    return parameters.state.getProperty("userWaveName").toString();
+}
+
+juce::Result TransformAudioProcessor::importUserWave(const juce::File& file)
+{
+    using namespace transform::wavetable;
+    if(!file.existsAsFile() || !file.hasFileExtension("wav"))
+        return juce::Result::fail("Select a single-cycle WAV file.");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    if(!reader || reader->numChannels==0 || reader->lengthInSamples<4 || reader->lengthInSamples>65536)
+        return juce::Result::fail("The WAV must contain one cycle of 4 to 65536 samples.");
+    const int length=static_cast<int>(reader->lengthInSamples);
+    const int channels=reader->numChannels>1?2:1;
+    juce::AudioBuffer<float> samples(channels,length);
+    if(!reader->read(&samples,0,length,0,true,channels>1))
+        return juce::Result::fail("The WAV could not be read.");
+    int channel=0;
+    if(channels>1 && samples.getRMSLevel(1,0,length)>samples.getRMSLevel(0,0,length))channel=1;
+    Cycle cycle{};
+    // Periodic linear interpolation, with full-cycle integration when
+    // downsampling to avoid aliasing narrow imported pulses.
+    const double ratio=static_cast<double>(length)/cycleSize;
+    for(int i=0;i<cycleSize;++i)
+    {
+        const int taps=juce::jmax(1,static_cast<int>(std::ceil(ratio)));
+        double sum=0;
+        for(int tap=0;tap<taps;++tap)
+        {
+            const double pos=i*ratio+ratio*tap/taps;
+            const int a=juce::jmin(length-1,static_cast<int>(pos));
+            const int b=(a+1)%length;
+            const float frac=static_cast<float>(pos-a);
+            sum+=samples.getSample(channel,a)*(1-frac)+samples.getSample(channel,b)*frac;
+        }
+        cycle[static_cast<std::size_t>(i)]=static_cast<float>(sum/taps);
+    }
+    if(!normalise(cycle))return juce::Result::fail("The WAV contains no usable waveform.");
+    const auto encoded=encodeCycle(cycle);
+    if(!decodeCycle(encoded.data(),encoded.size(),cycle))
+        return juce::Result::fail("The waveform could not be encoded.");
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        parameters.state.setProperty("userWaveData",juce::String::fromUTF8(encoded.data(),static_cast<int>(encoded.size())),nullptr);
+        parameters.state.setProperty("userWaveName",file.getFileNameWithoutExtension().substring(0,128),nullptr);
+        moduleChain.setUserWave(analyseCycle(cycle));
+    }
+    if(auto* parameter=parameters.getParameter(info[wave].id))
+    {
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(static_cast<float>(userWave)));
+        parameter->endChangeGesture();
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
     return juce::Result::ok();
 }
 
@@ -1107,6 +1236,93 @@ TransformAudioProcessor::createParameterLayout()
     for (const auto* name : transform::pitch::algorithmNames) pitchAlgorithms.add(name);
     layout.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID("pitchAlgorithm", 1), "Pitch Algorithm", pitchAlgorithms, 0));
+    const auto addCreative = [&layout](const auto& info, const juce::String& prefix)
+    {
+        for (const auto& p : info)
+        {
+            const juce::String id(p.id);
+            const juce::String name=prefix + (id.endsWith("Division") ? "Rate Division" : transform::grain::helpName(p));
+            if(id=="waveTableWave")
+            {
+                juce::StringArray choices;
+                for(const auto* choice:transform::wavetable::names) choices.add(choice);
+                layout.push_back(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID(p.id,1),name,choices,transform::wavetable::sineWave));
+                continue;
+            }
+            if(id=="waveTableCarrierMode")
+            {
+                juce::StringArray choices;
+                for(const auto* choice:transform::wavetable::carrierNames) choices.add(choice);
+                layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+                    juce::ParameterID(p.id,1),name,choices,transform::wavetable::trackedCarrier));
+                continue;
+            }
+            if(id.endsWith("Sync"))
+            {
+                layout.push_back(std::make_unique<APB>(juce::ParameterID(p.id,1),name,false));
+                continue;
+            }
+            auto attributes=juce::AudioParameterFloatAttributes().withLabel(p.unit);
+            if(id.endsWith("Division") || id=="talkWave")
+            {
+                const bool division=id.endsWith("Division");
+                attributes=attributes.withStringFromValueFunction([division](float value,int)
+                {
+                    const auto index=static_cast<std::size_t>(juce::jlimit(0,division?11:5,juce::roundToInt(value)-(division?1:0)));
+                    return juce::String(division?transform::grain::divisionNames[index]:transform::creative::waves[index]);
+                }).withValueFromStringFunction([division](const juce::String& text)
+                {
+                    for(int i=0;i<(division?12:6);++i)
+                        if(text.trim().equalsIgnoreCase(division?transform::grain::divisionNames[static_cast<std::size_t>(i)]:transform::creative::waves[static_cast<std::size_t>(i)]))
+                            return static_cast<float>(i+(division?1:0));
+                    return division?5.0f:3.0f;
+                });
+            }
+            if(id=="waveTableIntervalMix")
+            {
+                attributes=attributes.withStringFromValueFunction([](float value,int)
+                {
+                    const float signedValue=2.0f*value-100.0f;
+                    return std::abs(signedValue)<.05f?juce::String("0%"):juce::String(signedValue,1)+"%";
+                }).withValueFromStringFunction([](const juce::String& text)
+                {
+                    return juce::jlimit(0.0f,100.0f,50.0f+.5f*text.getFloatValue());
+                });
+            }
+            if(id=="waveTableCarrierNote")
+            {
+                attributes=attributes.withStringFromValueFunction([](float value,int)
+                {
+                    return juce::MidiMessage::getMidiNoteName(juce::roundToInt(value),true,true,4);
+                }).withValueFromStringFunction([](const juce::String& text)
+                {
+                    using namespace transform::wavetable;
+                    for(int n=minimumCarrierNote;n<=maximumCarrierNote;++n)
+                        if(text.trim().equalsIgnoreCase(juce::MidiMessage::getMidiNoteName(n,true,true,4)))
+                            return static_cast<float>(n);
+                    const auto clean=text.trim();
+                    return clean.isNotEmpty() && clean.containsOnly("0123456789")
+                        ?static_cast<float>(juce::jlimit(minimumCarrierNote,maximumCarrierNote,clean.getIntValue()))
+                        :static_cast<float>(defaultCarrierNote);
+                });
+            }
+            if(id=="waveTableAttack" || id=="waveTableRelease")
+                attributes=attributes.withStringFromValueFunction([](float value,int)
+                {
+                    return value<.5f?juce::String("AUTO"):juce::String(value,0)+" ms";
+                }).withValueFromStringFunction([](const juce::String& text)
+                {
+                    return text.trim().equalsIgnoreCase("AUTO")?0.0f:text.getFloatValue();
+                });
+            layout.push_back(std::make_unique<APF>(juce::ParameterID(p.id,1),name,
+                juce::NormalisableRange<float>(p.low,p.high,p.step,p.skew),p.initial,attributes));
+        }
+    };
+    addCreative(transform::creative::spectralInfo,"Spectral ");
+    addCreative(transform::creative::talkInfo,"Talk Box ");
+    layout.push_back(std::make_unique<API>(juce::ParameterID("fxOrder",1),"FX Processing Order",0,
+        transform::modules::fxOrderCount-1,0));
+    addCreative(transform::wavetable::info,"Wavetable ");
     return { layout.begin(), layout.end() };
 }
 
@@ -1150,7 +1366,11 @@ void TransformAudioProcessor::bindParameterPointers()
     raw.freezeCreative = { bind("freezeFormant"), bind("freezeAttack"), bind("freezeRelease") };
     raw.morph = { bind("morphHarmonics"), bind("morphTimbre"), bind("morphSub"), bind("morphResponse"), bind("morphBlend") };
     raw.morphExtra = { bind("morphDensity"), bind("morphSmear"), bind("morphModRate"), bind("morphModDepth") };
+    raw.fxOrder=bind("fxOrder");
     raw.morphMode = bind("morphMode");
+    for(std::size_t i=0;i<raw.spectral.size();++i) raw.spectral[i]=bind(transform::creative::spectralInfo[i].id);
+    for(std::size_t i=0;i<raw.wavetable.size();++i) raw.wavetable[i]=bind(transform::wavetable::info[i].id);
+    for(std::size_t i=0;i<raw.talk.size();++i) raw.talk[i]=bind(transform::creative::talkInfo[i].id);
     raw.vocoder = { bind("vocoderAttack"), bind("vocoderRelease"), bind("vocoderFormant"), bind("vocoderWidth"), bind("vocoderNoise"), bind("vocoderBlend") };
     raw.vocoderExtra = { bind("vocoderBandwidth"), bind("vocoderDetune"), bind("vocoderUnvoiced") };
     raw.vocoderCarrier = bind("vocoderCarrier");
@@ -1405,7 +1625,7 @@ void TransformAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
 {
     juce::ignoreUnused(samplesPerBlock);
     currentSampleRate = juce::jmax(1.0, sampleRate);
-    moduleChain.prepare(currentSampleRate, getTotalNumOutputChannels());
+    moduleChain.prepare(currentSampleRate, getTotalNumOutputChannels(), juce::roundToInt(load(raw.fxOrder)));
     deEssReductionDb.store(0.0f, std::memory_order_relaxed);
     channelReductionDb.store(0.0f, std::memory_order_relaxed);
     setLatencySamples(moduleChain.latency());
@@ -1482,7 +1702,9 @@ void TransformAudioProcessor::processBlockBypassed(
     moduleChain.disableGrain();
     moduleChain.publishGrainActivity();
     moduleChain.disableMorph();
+    moduleChain.clearWaveMidi();
     moduleChain.disableVocoder();
+    moduleChain.setFxOrder(juce::roundToInt(load(raw.fxOrder)));
     moduleChain.disableDeEss();
     deEssReductionDb.store(0.0f, std::memory_order_relaxed);
     channelReductionDb.store(0.0f, std::memory_order_relaxed);
@@ -1764,6 +1986,7 @@ void TransformAudioProcessor::processBlock(
     for (size_t i = 0; i < moduleStates.size(); ++i)
         moduleStates[i] = load(raw.moduleEnabled[i]) >= 0.5f;
     moduleChain.setEnabled(moduleStates);
+    moduleChain.setFxOrder(juce::roundToInt(load(raw.fxOrder)));
     moduleChain.setPitchControls(
         sequenced(transform::sequencer::pitchSemitonesTargetChoice, raw.pitchSemitones),
         sequenced(transform::sequencer::pitchFineTargetChoice, raw.pitchFine),
@@ -1830,13 +2053,28 @@ void TransformAudioProcessor::processBlock(
         static_cast<int>(load(raw.freezeVoiceMode)), sequenced(transform::sequencer::freezeGlideTargetChoice, raw.freezeGlide) }, load(raw.bypass) < 0.5f);
     const int morphFirst = transform::sequencer::morphFirstTargetChoice;
     const int morphExtra = transform::sequencer::morphExtraFirstTargetChoice;
+    transform::creative::SpectralControls spectralControls {};
+    if (moduleStates[transform::modules::index(transform::modules::Id::morph)] && load(raw.morphMode)==transform::creative::spectralMode && load(raw.bypass)<0.5f)
+        for(std::size_t i=0;i<spectralControls.size();++i)
+            spectralControls[i]=sequenced(transform::sequencer::spectralFirstTargetChoice+static_cast<int>(i),raw.spectral[i]);
+    transform::wavetable::Controls waveControls {};
+    if(moduleStates[transform::modules::index(transform::modules::Id::morph)] && load(raw.morphMode)==transform::wavetable::mode && load(raw.bypass)<0.5f)
+        for(std::size_t i=0;i<waveControls.size();++i)
+        {
+            const int choice=transform::sequencer::wavetableTargetChoiceForIndex(static_cast<int>(i));
+            waveControls[i]=choice>0?sequenced(choice,raw.wavetable[i]):load(raw.wavetable[i]);
+        }
     moduleChain.setMorphControls({ sequenced(morphFirst, raw.morph[0]),
         sequenced(morphFirst + 1, raw.morph[1]), sequenced(morphFirst + 2, raw.morph[2]),
         sequenced(morphFirst + 3, raw.morph[3]), sequenced(morphFirst + 4, raw.morph[4]),
         sequenced(morphExtra, raw.morphExtra[0]), sequenced(morphExtra + 1, raw.morphExtra[1]),
         sequenced(morphExtra + 2, raw.morphExtra[2]), sequenced(morphExtra + 3, raw.morphExtra[3]),
-        static_cast<int>(load(raw.morphMode)) }, load(raw.bypass) < 0.5f);
+        static_cast<int>(load(raw.morphMode)) }, load(raw.bypass) < 0.5f, spectralControls, waveControls, hostTempo);
     const int vocoderFirst = transform::sequencer::vocoderFirstTargetChoice;
+    transform::creative::TalkControls talkControls {};
+    if (moduleStates[transform::modules::index(transform::modules::Id::vocoder)] && load(raw.vocoderCarrier)==transform::creative::talkMode && load(raw.bypass)<0.5f)
+        for(std::size_t i=0;i<talkControls.size();++i)
+            talkControls[i]=sequenced(transform::sequencer::talkFirstTargetChoice+static_cast<int>(i),raw.talk[i]);
     moduleChain.setVocoderControls({ sequenced(vocoderFirst, raw.vocoder[0]),
         sequenced(vocoderFirst + 1, raw.vocoder[1]), sequenced(vocoderFirst + 2, raw.vocoder[2]),
         sequenced(vocoderFirst + 3, raw.vocoder[3]), sequenced(vocoderFirst + 4, raw.vocoder[4]),
@@ -1851,7 +2089,7 @@ void TransformAudioProcessor::processBlock(
         sequenced(transform::sequencer::vocoderToneFirstTargetChoice + 3, raw.vocoderTone[3]),
         sequenced(transform::sequencer::vocoderToneFirstTargetChoice + 4, raw.vocoderTone[4]),
         sequenced(transform::sequencer::vocoderToneFirstTargetChoice + 5, raw.vocoderTone[5]),
-        sequenced(transform::sequencer::vocoderToneFirstTargetChoice + 6, raw.vocoderTone[6]) }, load(raw.bypass) < 0.5f);
+        sequenced(transform::sequencer::vocoderToneFirstTargetChoice + 6, raw.vocoderTone[6]) }, load(raw.bypass) < 0.5f, talkControls, hostTempo);
     const int deEssFirst = transform::sequencer::deEssFirstTargetChoice;
     moduleChain.setDeEssControls({ sequenced(deEssFirst, raw.deEss[0]),
         sequenced(deEssFirst + 1, raw.deEss[1]), sequenced(deEssFirst + 2, raw.deEss[2]),
@@ -1972,6 +2210,10 @@ void TransformAudioProcessor::processBlock(
                 const auto event = *freezeMidi;
                 if (freezeMidiActive) moduleChain.freezeMidiEvent(event.data, event.numBytes);
                 if (vocoderMidiActive) moduleChain.vocoderMidiEvent(event.data, event.numBytes);
+                // Retain held carrier notes even before the Wavetable page
+                // or MIDI carrier is selected. Sample-ordered alongside
+                // the existing note handlers; no allocations or locks.
+                moduleChain.waveMidiEvent(event.data,event.numBytes);
                 if (tuneHeldNotes.event(event.data, event.numBytes) && analyseTune && (midiTune || harmonyMode == 2)) refreshCorrection();
                 ++freezeMidi;
             }
@@ -2043,6 +2285,7 @@ void TransformAudioProcessor::getStateInformation(juce::MemoryBlock& destination
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
     state.setProperty("editorModule", getEditorModule(), nullptr);
+    state.setProperty("waveAdvancedPage", getWaveAdvancedPage(), nullptr);
     writeMidiMappingsToState(state);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
@@ -2061,8 +2304,10 @@ void TransformAudioProcessor::setStateInformation(const void* data, int size)
     restoreMidiMappingsFromState(state);
     setEditorZoomPercent(static_cast<int>(state.getProperty("editorZoomPercent", getEditorZoomPercent())));
     setEditorModule(static_cast<int>(state.getProperty("editorModule", getEditorModule())));
+    setWaveAdvancedPage(static_cast<bool>(state.getProperty("waveAdvancedPage", false)));
     stripInstanceProperties(state);
     setSavedParameterState(state);
+    restoreUserWave(state);
     parameters.replaceState(state);
     for (int bank = 0; bank < transform::sequencer::bankCount; ++bank)
     {

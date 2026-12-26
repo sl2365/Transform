@@ -69,7 +69,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 152> targets
+inline constexpr std::array<TargetInfo, 214> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -222,7 +222,69 @@ inline constexpr std::array<TargetInfo, 152> targets
     { "sequencerStart_b3", "S3 Start" },
     { "sequencerEnd_b3", "S3 End" },
     { "sequencerGateAttack", "Gate Att" },
-    { "sequencerGateRelease", "Gate Rel" }
+    { "sequencerGateRelease", "Gate Rel" },
+    { "spectralLowFreq", "Spectral Lo Freq" },
+    { "spectralHighFreq", "Spectral Hi Freq" },
+    { "spectralLowLevel", "Spectral Lo Lvl" },
+    { "spectralHighLevel", "Spectral Hi Lvl" },
+    { "spectralAttack", "Spectral Att" },
+    { "spectralRelease", "Spectral Rel" },
+    { "spectralDissolve", "Spectral Dissolve" },
+    { "spectralRate", "Spectral Rate" },
+    { "spectralDepth", "Spectral Depth" },
+    { "spectralStereo", "Spectral Stereo" },
+    { "spectralPhase", "Spectral Phase" },
+    { "spectralLowPass", "Spectral Lo Pass" },
+    { "spectralMix", "Spectral Mix" },
+    { "spectralGain", "Spectral Gain" },
+    { "spectralSync", "Spectral Sync" },
+    { "spectralDivision", "Spectral Rate Division" },
+    { "talkVowel", "Talk Box Vowel" },
+    { "talkFormant", "Talk Box Formant" },
+    { "talkResonance", "Talk Box Res" },
+    { "talkWidth", "Talk Box Width" },
+    { "talkEnvDepth", "Talk Box Env Dpth" },
+    { "talkThreshold", "Talk Box Thr" },
+    { "talkAttack", "Talk Box Att" },
+    { "talkRelease", "Talk Box Rel" },
+    { "talkWave", "Talk Box Wave" },
+    { "talkRate", "Talk Box Rate" },
+    { "talkLfoDepth", "Talk Box Lfo Dpth" },
+    { "talkMix", "Talk Box Mix" },
+    { "talkSync", "Talk Box Sync" },
+    { "talkDivision", "Talk Box Rate Division" },
+    { "waveTableWave", "Wavetable Waveform" },
+    { "waveTableMorph", "Wavetable Morph" },
+    { "waveTableRobot", "Wavetable Robot" },
+    { "waveTableShape", "Wavetable Shape" },
+    { "waveTableWarp", "Wavetable Warp" },
+    { "waveTableSmooth", "Wavetable Smooth" },
+    { "waveTableFormant", "Wavetable Formant" },
+    { "waveTableNoise", "Wavetable Noise" },
+    { "waveTableFM", "Wavetable FM" },
+    { "waveTableFMRatio", "Wavetable FM Ratio" },
+    { "waveTableVibRate", "Wavetable Vib Rate" },
+    { "waveTableVibDepth", "Wavetable Vib Depth" },
+    { "waveTableSub", "Wavetable Sub" },
+    { "waveTableBlend", "Wavetable Blend" },
+    { "waveTableGain", "Wavetable Gain" },
+    { "waveTableSync", "Wavetable Vib Sync" },
+    { "waveTableDivision", "Wavetable Vib Division" },
+    { "waveTableFocus", "Wavetable Pitch Focus" },
+    { "waveTableFlatten", "Wavetable Pitch Flattening" },
+    { "waveTableEmphasis", "Wavetable Harmonic Emphasis" },
+    { "waveTablePitchSmooth", "Wavetable Pitch Smoothing" },
+    { "waveTableMetallic", "Wavetable Metallic Partials" },
+    { "waveTableInterval", "Wavetable Harmonic Interval" },
+    { "waveTableSpread", "Wavetable Stereo Spread" },
+    { "waveTableOddEven", "Wavetable Odd and Even Harmonics" },
+    { "waveTableDetail", "Wavetable Spectral Detail" },
+    { "waveTableIntervalMix", "Wavetable Interval Mix" },
+    { "waveTableDetune", "Wavetable Secondary Voice Detune" },
+    { "waveTableCarrierNote", "Wavetable Carrier Note" },
+    { "waveTableAttack", "Wavetable Spectral Attack" },
+    { "waveTableRelease", "Wavetable Spectral Release" },
+    { "waveTableDrift", "Wavetable Harmonic Drift" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -273,6 +335,20 @@ inline constexpr int grainFirstTargetChoice = 117;
 
 inline constexpr int sequencerGateAttackTargetChoice = 151;
 inline constexpr int sequencerGateReleaseTargetChoice = 152;
+inline constexpr int spectralFirstTargetChoice = 153;
+inline constexpr int talkFirstTargetChoice = 169;
+inline constexpr int wavetableFirstTargetChoice = 183;
+// Schema 16 contained CARRIER at choice 211. Remove that one target
+// without allowing its old assignment to address NOTE or another control.
+inline constexpr int retiredWavetableCarrierChoice = 211;
+inline constexpr int migrateSchema16TargetChoice(int choice) noexcept
+{
+    return choice==retiredWavetableCarrierChoice?0:choice>retiredWavetableCarrierChoice?choice-1:choice;
+}
+inline constexpr int wavetableTargetChoiceForIndex(int index) noexcept
+{
+    return migrateSchema16TargetChoice(wavetableFirstTargetChoice+index);
+}
 
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {

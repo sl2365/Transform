@@ -7,7 +7,7 @@
 
 namespace transform::morph
 {
-inline constexpr std::array<const char*, 3> modeNames {{ "Additive", "Reed", "Metallic" }};
+inline constexpr std::array<const char*, 5> modeNames {{ "Additive", "Reed", "Metallic", "Spectral", "Wavetable" }};
 struct Controls
 {
     float harmonics = 50.0f, timbre = 50.0f, sub = 0.0f, response = 30.0f, blend = 0.0f;

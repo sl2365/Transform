@@ -3056,7 +3056,7 @@ void TransformAudioProcessorEditor::ParameterDragLabel::paint(
     const float fullWidth = juce::GlyphArrangement::getStringWidth(labelFont, caption)
         + 2.0f * juce::GlyphArrangement::getStringWidth(labelFont, ":: ") + 6.0f;
     const float fit = juce::jmin(1.0f, static_cast<float>(getWidth()) / fullWidth);
-    if (fit < 1.0f)
+    if (fit < 1.0f && !static_cast<bool>(getProperties().getWithDefault("centredNativeHeading", false)))
         labelFont = labelFont.withHorizontalScale(labelFont.getHorizontalScale() * fit);
     graphics.setFont(labelFont);
     graphics.drawText(caption, getLocalBounds(), getJustificationType(), false);
@@ -4153,7 +4153,13 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         auto& tab = moduleTabs[i];
         tab.setName(module.name);
         tab.setButtonText(module.name);
-        tab.setTooltip(module.description);
+        const auto stage=transform::modules::stageForModule(static_cast<transform::modules::Id>(i));
+        tab.setTooltip(juce::String(module.description)
+            + (stage==transform::modules::FxStage::lead
+                ? " Click to select; drag to swap the linked TUNE/PITCH/HARMONY group."
+                : " Click to select this effect; drag to another FX slot to swap processing order."));
+        tab.onOrderDrag=[this,stage](const juce::MouseEvent& event,bool firstMove){moveFxOrderDrag(event,stage,firstMove);};
+        tab.onOrderDrop=[this](const juce::MouseEvent& event){finishFxOrderDrag(event);};
         tab.getProperties().set("moduleTabStyle", true);
         tab.setClickingTogglesState(false);
         tab.onClick = [this, i] { selectModule(static_cast<int>(i)); };
@@ -4165,7 +4171,7 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         power.setTooltip(module.description);
         power.getProperties().set("statusLedOnly", true);
         power.getProperties().set("modulePowerLed", true);
-        power.getProperties().set("activeColour", juce::Colour(0xff34d6c6).toString());
+        power.getProperties().set("activeColour", juce::Colour(0xff42d6ff).toString());
         power.setClickingTogglesState(true);
         tab.addAndMakeVisible(power);
         moduleAttachments[i] = std::make_unique<
@@ -4185,6 +4191,10 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     content.addAndMakeVisible(tunerDisplay);
     grainDisplay.setInterceptsMouseClicks(false, false);
     content.addAndMakeVisible(grainDisplay);
+    spectralDisplay.setInterceptsMouseClicks(false,false);
+    content.addAndMakeVisible(spectralDisplay);
+    waveDisplay.setInterceptsMouseClicks(false,false);
+    content.addAndMakeVisible(waveDisplay);
     pitchSemitonesDial = addDial("pitchSemitones", "PITCH", "Transpose the signal by up to two octaves in either direction.");
     pitchSemitonesDial->slider.setCentreDetent(0.0, 0.5);
     pitchSemitonesDial->slider.setDoubleClickReturnValue(true, 0.0);
@@ -4469,7 +4479,7 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     configureFreezeRadio(freqModeLabel, freqModeButtons, freqModeAttachment,
                          "freqMode", "SIDEBAND", "Upper or lower shift, ring modulation, or opposite stereo shifts.", transform::freq::modeNames);
     configureFreezeRadio(morphModeLabel, morphModeButtons, morphModeAttachment,
-                         "morphMode", "MODE", "Additive harmonics, reed-like odd harmonics, or metallic inharmonic partials.", transform::morph::modeNames);
+                         "morphMode", "MODE", "Additive harmonics, reed-like odd harmonics, metallic partials, selective spectral resynthesis or wavetable vocal resynthesis.", transform::morph::modeNames);
     configureFreezeRadio(freezeAlgorithmLabel, freezeAlgorithmButtons, freezeAlgorithmAttachment,
                          "freezeAlgorithm", "ALGORITHM", "Granular time capture, pitched micro-loop synthesis or rhythm-driven shaker percussion.",
                          transform::freeze::algorithmNames);
@@ -4525,7 +4535,204 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     }
     for (int i : {9, 10, 12, 13}) vocoderDials[static_cast<std::size_t>(i)]->slider.setCentreDetent(0.0, 0.2);
     configureFreezeRadio(vocoderCarrierLabel, vocoderCarrierButtons, vocoderCarrierAttachment,
-                         "vocoderCarrier", "CARRIER", "MIDI saw or pulse, noise, or the external sidechain.", transform::vocoder::carrierNames);
+                         "vocoderCarrier", "MODE", "Vocoder using MIDI saw or pulse, noise or external sidechain, or Talk Box vowel articulation.", transform::vocoder::carrierNames);
+    const auto setupCreativeDials = [this, &configureModuleLabel](auto& dials, const auto& info,
+        std::size_t syncIndex, std::size_t divisionIndex, dca::compactRadio::LedLabelToggle& sync,
+        juce::Label& syncLabel, auto& attachment)
+    {
+        for(std::size_t i=0;i<dials.size();++i)
+        {
+            if(i==syncIndex || juce::String(info[i].id)=="waveTableWave" || juce::String(info[i].id)=="waveTableCarrierMode") continue;
+            const auto& param=info[i];
+            auto* dial=dials[i]=addDial(param.id,param.name,param.help);
+            dial->label.setName(transform::grain::helpName(param));
+            dial->slider.setName(transform::grain::helpName(param));
+            dial->label.setFont(juce::Font(juce::FontOptions(11.0f,juce::Font::bold)));
+            dial->label.getProperties().set("centredNativeHeading",true);
+            dial->slider.getProperties().set("compactHarmonyReadout",true);
+            dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,76,13);
+            dial->slider.setDoubleClickReturnValue(true,param.initial);
+            if((juce::String(param.id)=="talkFormant" || juce::String(param.id)=="talkEnvDepth" || juce::String(param.id)=="talkLfoDepth" || juce::String(param.id)=="spectralGain" || (juce::String(param.id).startsWith("waveTable") && param.low<0 && param.high>0)))
+                dial->slider.setCentreDetent(0,param.step*2);
+        }
+        auto& rate=dials[divisionIndex]->slider;
+        rate.textFromValueFunction=[](double v){return juce::String(transform::grain::divisionNames[static_cast<std::size_t>(juce::jlimit(1,12,juce::roundToInt(v))-1)]);};
+        rate.valueFromTextFunction=[](const juce::String& t)
+        {
+            for(int i=0;i<12;++i) if(t.trim().equalsIgnoreCase(transform::grain::divisionNames[static_cast<std::size_t>(i)])) return static_cast<double>(i+1);
+            return 5.0;
+        };
+        rate.updateText();
+        const auto& param=info[syncIndex];
+        sync.getProperties().set("midiLearnId",param.id);
+        sync.getProperties().set("statusLedOnly",true);
+        sync.getProperties().set("ledDiameter",8.0f);
+        sync.getProperties().set("activeColour",juce::Colour(0xffffad42).toString());
+        sync.setName(transform::grain::helpName(param));
+        sync.setTooltip(param.help);
+        sync.setClickingTogglesState(true);
+        content.addAndMakeVisible(sync);
+        attachment=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.parameters,param.id,sync);
+        sync.onClick=[this]{updateCreativeVisibility();};
+        configureModuleLabel(syncLabel,10.5f,knobLabelColour,true);
+        syncLabel.setText("S",juce::dontSendNotification);
+        syncLabel.setName(transform::grain::helpName(param));
+        syncLabel.setTooltip(param.help);
+        syncLabel.setBorderSize(juce::BorderSize<int>(0));
+        syncLabel.setMinimumHorizontalScale(1.0f);
+        syncLabel.setInterceptsMouseClicks(true,false);
+    };
+    setupCreativeDials(spectralDials,transform::creative::spectralInfo,14,15,spectralSyncButton,spectralSyncLabel,spectralSyncAttachment);
+    setupCreativeDials(talkDials,transform::creative::talkInfo,12,13,talkSyncButton,talkSyncLabel,talkSyncAttachment);
+    setupCreativeDials(waveDials,transform::wavetable::info,transform::wavetable::sync,transform::wavetable::division,waveSyncButton,waveSyncLabel,waveSyncAttachment);
+    for(std::size_t i=transform::wavetable::focus;i<waveDials.size();++i)
+        if(auto* dial=waveDials[i])dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,65,13);
+    for(const auto index : {transform::wavetable::focus,transform::wavetable::pitchSmooth,transform::wavetable::oddEven,transform::wavetable::detail})
+    {
+        auto& slider=waveDials[index]->slider;
+        slider.textFromValueFunction=[](double value)
+        {
+            return std::abs(value)<.05?juce::String("0%"):juce::String(value,1)+"%";
+        };
+        slider.updateText();
+    }
+    auto& intervalSlider=waveDials[transform::wavetable::interval]->slider;
+    intervalSlider.setCentreDetent(0.0,0.5);
+    intervalSlider.textFromValueFunction=[](double value)
+    {
+        const int semitones=juce::roundToInt(value);
+        return semitones==0?juce::String("OFF"):juce::String(semitones)+" st";
+    };
+    intervalSlider.updateText();
+    // Same signed-position presentation as the dry/wet MIX control.
+    // The underlying 0-100 power crossfade and saved 35% default remain.
+    auto& intervalMixSlider=waveDials[transform::wavetable::intervalLevel]->slider;
+    intervalMixSlider.setCentreDetent(50.0,2.0);
+    intervalMixSlider.textFromValueFunction=[](double value)
+    {
+        const double signedValue=2.0*value-100.0;
+        return std::abs(signedValue)<.05?juce::String("0%"):juce::String(signedValue,1)+"%";
+    };
+    intervalMixSlider.valueFromTextFunction=[](const juce::String& text)
+    {return juce::jlimit(0.0,100.0,50.0+.5*static_cast<double>(text.getFloatValue()));};
+    intervalMixSlider.updateText();
+    auto& noteSlider=waveDials[transform::wavetable::carrierNote]->slider;
+    noteSlider.textFromValueFunction=[](double value)
+    {
+        return juce::MidiMessage::getMidiNoteName(juce::roundToInt(value),true,true,4);
+    };
+    noteSlider.valueFromTextFunction=[](const juce::String& text)
+    {
+        using namespace transform::wavetable;
+        for(int n=minimumCarrierNote;n<=maximumCarrierNote;++n)
+            if(text.trim().equalsIgnoreCase(juce::MidiMessage::getMidiNoteName(n,true,true,4)))
+                return static_cast<double>(n);
+        const auto clean=text.trim();
+        return clean.isNotEmpty() && clean.containsOnly("0123456789")
+            ?static_cast<double>(juce::jlimit(minimumCarrierNote,maximumCarrierNote,clean.getIntValue()))
+            :static_cast<double>(defaultCarrierNote);
+    };
+    noteSlider.updateText();
+    for(const auto index:{transform::wavetable::attack,transform::wavetable::release})
+    {
+        auto& slider=waveDials[index]->slider;
+        slider.textFromValueFunction=[](double value)
+        {return value<.5?juce::String("AUTO"):juce::String(value,0)+" ms";};
+        slider.valueFromTextFunction=[](const juce::String& text)
+        {return text.trim().equalsIgnoreCase("AUTO")?0.0:text.getDoubleValue();};
+        slider.updateText();
+    }
+    // Page selection is instance UI state, never an audio parameter or
+    // former sequencer target. Reuse the standard amber radio renderer.
+    wavePageRail.setInterceptsMouseClicks(false,false);
+    content.addAndMakeVisible(wavePageRail);
+    for(std::size_t i=0;i<wavePageButtons.size();++i)
+    {
+        auto& button=wavePageButtons[i];
+        dca::compactRadio::configure(button);
+        button.setButtonText({});
+        button.setName(i==0?"WAVETABLE MAIN":"WAVETABLE ADVANCED");
+        button.setTooltip(i==0?"Show the main wavetable controls.":"Show advanced pitch tracking, harmonic shaping, secondary voice and stereo controls.");
+        button.setClickingTogglesState(false);
+        button.onClick=[this,i]
+        {
+            processor.setWaveAdvancedPage(i!=0);
+            updateCreativeVisibility();
+        };
+        content.addAndMakeVisible(button);
+    }
+    configureTuneChoice(waveSelectorLabel,waveSelector,"WAVEFORM","Select a factory waveform or the embedded user wave.",transform::wavetable::names);
+    waveSelectorLabel.parameterIdProvider=[] { return juce::String("waveTableWave"); };
+    waveSelectorLabel.getProperties().set("centredNativeHeading",true);
+    waveSelector.getProperties().set("midiLearnId","waveTableWave");
+    waveSelectorAttachment=std::make_unique<dca::SortedChoiceAttachment>(*processor.parameters.getParameter("waveTableWave"),waveSelector);
+    const auto& carrierParam=transform::wavetable::info[transform::wavetable::carrierMode];
+    configureModuleLabel(waveCarrierLabel,11.0f,knobLabelColour,true);
+    waveCarrierLabel.setText(carrierParam.name,juce::dontSendNotification);
+    waveCarrierLabel.setName(transform::grain::helpName(carrierParam));
+    waveCarrierLabel.setTooltip(carrierParam.help);
+    waveCarrierLabel.setJustificationType(juce::Justification::centredTop);
+    waveCarrierLabel.setInterceptsMouseClicks(true,false);
+    constexpr std::array<const char*,3> carrierHelp{{
+        "Follow the detected input pitch.",
+        "Use the selected fixed carrier note.",
+        "Follow the most recently held MIDI note; fall back to the selected note when none is held."}};
+    for(std::size_t i=0;i<waveCarrierButtons.size();++i)
+    {
+        auto& button=waveCarrierButtons[i];
+        dca::compactRadio::configure(button);
+        button.setButtonText(juce::String(transform::wavetable::carrierNames[i]).toUpperCase());
+        button.setName(transform::grain::helpName(carrierParam));
+        button.setTooltip(carrierHelp[i]);
+        button.getProperties().set("midiLearnId",carrierParam.id);
+        button.setClickingTogglesState(false);
+        button.onClick=[this,i]
+        {
+            if(waveCarrierAttachment)
+                waveCarrierAttachment->setValueAsCompleteGesture(static_cast<float>(i));
+        };
+        content.addAndMakeVisible(button);
+    }
+    waveCarrierAttachment=std::make_unique<juce::ParameterAttachment>(
+        *processor.parameters.getParameter(carrierParam.id),[this](float value)
+        {
+            const int selected=juce::jlimit(0,static_cast<int>(waveCarrierButtons.size())-1,juce::roundToInt(value));
+            for(std::size_t i=0;i<waveCarrierButtons.size();++i)
+                waveCarrierButtons[i].setToggleState(static_cast<int>(i)==selected,juce::dontSendNotification);
+            // NOTE sets the fixed carrier or the MIDI no-note fallback, not
+            // the tracked pitch. Keep its value and layout while disabling edits.
+            // The parameter attachment also covers preset recall and automation.
+            const bool noteEnabled=selected!=transform::wavetable::trackedCarrier;
+            auto* noteDial=waveDials[transform::wavetable::carrierNote];
+            noteDial->label.setEnabled(noteEnabled);
+            noteDial->slider.setEnabled(noteEnabled);
+        });
+    waveCarrierAttachment->sendInitialUpdate();
+    waveImportButton.setName("IMPORT WAVEFORM");
+    waveImportButton.setTooltip("Import a single-cycle WAV file, embedded in the preset and project.");
+    waveImportButton.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff19151f));
+    waveImportButton.setColour(juce::TextButton::textColourOffId,knobValueColour);
+    waveImportButton.onClick=[this]{showWaveImport();};
+    content.addAndMakeVisible(waveImportButton);
+    auto& vowel=talkDials[0]->slider;
+    vowel.textFromValueFunction=[](double v)
+    {
+        return juce::String(transform::creative::vowels[static_cast<std::size_t>(juce::jlimit(0,11,juce::roundToInt(v)))])+" "+juce::String(v,1);
+    };
+    vowel.valueFromTextFunction=[](const juce::String& t)
+    {
+        for(int i=0;i<12;++i) if(t.trim().equalsIgnoreCase(transform::creative::vowels[static_cast<std::size_t>(i)])) return static_cast<double>(i);
+        return juce::jlimit(0.0,11.0,(t.containsChar(' ')?t.fromFirstOccurrenceOf(" ",false,false):t).getDoubleValue());
+    };
+    vowel.updateText();
+    auto& wave=talkDials[8]->slider;
+    wave.textFromValueFunction=[](double v){return juce::String(transform::creative::waves[static_cast<std::size_t>(juce::jlimit(0,5,juce::roundToInt(v)))]);};
+    wave.valueFromTextFunction=[](const juce::String& t)
+    {
+        for(int i=0;i<6;++i) if(t.trim().equalsIgnoreCase(transform::creative::waves[static_cast<std::size_t>(i)])) return static_cast<double>(i);
+        return 3.0;
+    };
+    wave.updateText();
     vocoderBandsDial = addDial("vocoderBands", "BANDS", "Choose eight to forty-eight filter bands.");
     vocoderBandsDial->slider.getProperties().set("compactHarmonyReadout", true);
     vocoderBandsDial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 13);
@@ -4942,6 +5149,7 @@ TransformAudioProcessorEditor::~TransformAudioProcessorEditor()
     stopTimer();
     juce::PopupMenu::dismissAllActiveMenus();
     presetFileChooser.reset();
+    waveFileChooser.reset();
     if (presetOverwriteWindow != nullptr)
     {
         presetOverwriteWindow->exitModalState(0);
@@ -5276,6 +5484,10 @@ void TransformAudioProcessorEditor::refreshComponentTheme()
         else
         {
             if (dynamic_cast<juce::ToggleButton*>(&component) != nullptr) update(juce::ToggleButton::textColourId);
+            if (dynamic_cast<juce::TextButton*>(&component) != nullptr)
+            {
+                update(juce::TextButton::buttonColourId); update(juce::TextButton::textColourOffId);
+            }
             if (dynamic_cast<juce::ListBox*>(&component) != nullptr)
             { update(juce::ListBox::backgroundColourId); update(juce::ListBox::outlineColourId); }
             else if (dynamic_cast<juce::TreeView*>(&component) != nullptr)
@@ -5462,6 +5674,7 @@ void TransformAudioProcessorEditor::updateModuleEditorVisibility()
             dial->label.setVisible(!presetBrowserOpen && isMorph);
             dial->slider.setVisible(!presetBrowserOpen && isMorph);
         }
+    updateCreativeVisibility();
     freezeAlgorithmLabel.setVisible(!presetBrowserOpen && isFreeze);
     for (auto& button : freezeAlgorithmButtons) button.setVisible(!presetBrowserOpen && isFreeze);
     const bool showFreezeVoices = !presetBrowserOpen && isFreeze
@@ -5548,6 +5761,109 @@ void TransformAudioProcessorEditor::updateTunerDisplay()
     }
 }
 
+int TransformAudioProcessorEditor::currentFxOrder() const noexcept
+{
+    if(const auto* order=processor.parameters.getRawParameterValue("fxOrder"))
+        return transform::modules::validFxOrder(juce::roundToInt(order->load(std::memory_order_relaxed)));
+    return 0;
+}
+juce::Rectangle<int> TransformAudioProcessorEditor::fxStageSlot(int choice,int slot) noexcept
+{
+    if(slot<0 || slot>=transform::modules::fxStageCount) return {};
+    const auto order=transform::modules::decodeFxOrder(choice);
+    int start=0;
+    for(int i=0;i<slot;++i)
+        start+=transform::modules::stageWidth(order[static_cast<std::size_t>(i)]);
+    const int width=transform::modules::stageWidth(order[static_cast<std::size_t>(slot)]);
+    return fxSelectorSlot(start).getUnion(fxSelectorSlot(start+width-1));
+}
+void TransformAudioProcessorEditor::layoutFxSelectors()
+{
+    fxOrderShown=currentFxOrder();
+    const auto order=transform::modules::expandFxOrder(transform::modules::decodeFxOrder(fxOrderShown));
+    for(std::size_t slot=0;slot<order.size();++slot)
+    {
+        const auto id=transform::modules::index(order[slot]);
+        moduleTabs[id].setBounds(fxSelectorSlot(static_cast<int>(slot)));
+        modulePower[id].setBounds(2,3,16,18);
+    }
+}
+void TransformAudioProcessorEditor::moveFxOrderDrag(const juce::MouseEvent& event,transform::modules::FxStage stage,bool firstMove)
+{
+    if(presetBrowserOpen || !isShowing() || currentFxOrder()!=fxOrderShown)
+    {
+        cancelFxOrderDrag();
+        return;
+    }
+    if(firstMove)
+    {
+        cancelFxOrderDrag();
+        fxDragChoice=fxOrderShown;
+        const auto order=transform::modules::decodeFxOrder(fxDragChoice);
+        const auto it=std::find(order.begin(),order.end(),stage);
+        if(it==order.end()) return;
+        fxDragFrom=static_cast<int>(std::distance(order.begin(),it));
+        fxDragImage=content.createComponentSnapshot(fxStageSlot(fxDragChoice,fxDragFrom));
+    }
+    if(fxDragFrom<0 || currentFxOrder()!=fxDragChoice){cancelFxOrderDrag();return;}
+    fxDragPoint=event.getEventRelativeTo(&content).getPosition();
+    fxDragTo=-1;
+    for(int slot=0;slot<transform::modules::fxStageCount;++slot)
+        if(fxStageSlot(fxDragChoice,slot).contains(fxDragPoint) && slot!=fxDragFrom)
+            fxDragTo=slot;
+    repaint();
+}
+void TransformAudioProcessorEditor::finishFxOrderDrag(const juce::MouseEvent& event)
+{
+    const int from=fxDragFrom,choice=fxDragChoice;
+    const auto point=event.getEventRelativeTo(&content).getPosition();
+    int to=-1;
+    for(int slot=0;slot<transform::modules::fxStageCount;++slot)
+        if(fxStageSlot(choice,slot).contains(point)) to=slot;
+    cancelFxOrderDrag();
+    if(presetBrowserOpen || from<0 || to<0 || choice!=currentFxOrder()) return;
+    const int next=transform::modules::swapFxOrderSlots(choice,from,to);
+    if(next==choice) return;
+    if(auto* parameter=processor.parameters.getParameter("fxOrder"))
+    {
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(static_cast<float>(next)));
+        parameter->endChangeGesture();
+        layoutFxSelectors();
+        juce::StringArray names;
+        for(auto id:transform::modules::expandFxOrder(transform::modules::decodeFxOrder(next)))
+            names.add(transform::modules::info[transform::modules::index(id)].name);
+        information.setText("FX PROCESSING ORDER | "+names.joinIntoString(" > "),juce::dontSendNotification);
+        repaint();
+    }
+}
+void TransformAudioProcessorEditor::cancelFxOrderDrag()
+{
+    if(fxDragFrom<0) return;
+    fxDragChoice=fxDragFrom=fxDragTo=-1;
+    fxDragImage=juce::Image();
+    repaint();
+}
+void TransformAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
+{
+    if(fxDragFrom<0 || presetBrowserOpen) return;
+    if(fxDragTo>=0)
+    {
+        const auto target=getLocalArea(&content,fxStageSlot(fxDragChoice,fxDragTo)).toFloat();
+        g.setColour(templateTheme::ink(*this,knobIndicatorColour));
+        g.drawRoundedRectangle(target.reduced(1.0f),3.0f,2.0f);
+    }
+    if(fxDragImage.isValid())
+    {
+        const int width=fxStageSlot(fxDragChoice,fxDragFrom).getWidth();
+        const auto ghost=getLocalArea(&content,juce::Rectangle<int>(
+            fxDragPoint.x-width/2,fxDragPoint.y+14,width,24));
+        g.setOpacity(.84f);
+        g.drawImageWithin(fxDragImage,ghost.getX(),ghost.getY(),ghost.getWidth(),ghost.getHeight(),
+            juce::RectanglePlacement::stretchToFit);
+        g.setOpacity(1.0f);
+    }
+}
 void TransformAudioProcessorEditor::selectModule(int index)
 {
     selectedModule = juce::jlimit(0, static_cast<int>(transform::modules::count) - 1, index);
@@ -5560,8 +5876,54 @@ void TransformAudioProcessorEditor::selectModule(int index)
     repaint();
 }
 
+void TransformAudioProcessorEditor::updateCreativeVisibility()
+{
+    const bool morph=!presetBrowserOpen && selectedModule==static_cast<int>(transform::modules::Id::morph);
+    const bool vocoder=!presetBrowserOpen && selectedModule==static_cast<int>(transform::modules::Id::vocoder);
+    const bool spectral=morph && morphModeButtons[transform::creative::spectralMode].getToggleState();
+    const bool wave=morph && morphModeButtons[transform::wavetable::mode].getToggleState();
+    const bool talk=vocoder && vocoderCarrierButtons[transform::creative::talkMode].getToggleState();
+    const auto show=[](Dial* d,bool visible)
+    {
+        if(d){d->slider.setVisible(visible);d->label.setVisible(visible);}
+    };
+    for(auto* dial:morphDials) show(dial,morph && !spectral && !wave);
+    for(auto* dial:vocoderDials) show(dial,vocoder && !talk);
+    show(vocoderBandsDial,vocoder && !talk);
+    spectralDisplay.setVisible(spectral);
+    waveDisplay.setVisible(wave);
+    waveSelectorLabel.setVisible(wave); waveSelector.setVisible(wave); waveImportButton.setVisible(wave);
+    const bool advancedPage=processor.getWaveAdvancedPage();
+    wavePageRail.setVisible(wave);
+    wavePageRail.setPage(advancedPage);
+    for(std::size_t i=0;i<wavePageButtons.size();++i)
+    {
+        wavePageButtons[i].setVisible(wave);
+        wavePageButtons[i].setToggleState(advancedPage==(i!=0),juce::dontSendNotification);
+    }
+    waveSyncButton.setVisible(wave && !advancedPage); waveSyncLabel.setVisible(wave && !advancedPage);
+    waveCarrierLabel.setVisible(wave && advancedPage);
+    for(auto& button:waveCarrierButtons)button.setVisible(wave && advancedPage);
+    for(std::size_t i=0;i<waveDials.size();++i)
+    {
+        const bool advancedDial=i>=transform::wavetable::focus;
+        show(waveDials[i],wave && (advancedDial==advancedPage)
+            && (i!=transform::wavetable::vibRate || !waveSyncButton.getToggleState())
+            && (i!=transform::wavetable::division || waveSyncButton.getToggleState()));
+    }
+    // In each mode, swap the independent free-rate and synced-division controls.
+    for(std::size_t i=0;i<spectralDials.size();++i)
+        show(spectralDials[i],spectral && (i!=7 || !spectralSyncButton.getToggleState()) && (i!=15 || spectralSyncButton.getToggleState()));
+    for(std::size_t i=0;i<talkDials.size();++i)
+        show(talkDials[i],talk && (i!=9 || !talkSyncButton.getToggleState()) && (i!=13 || talkSyncButton.getToggleState()));
+    spectralSyncButton.setVisible(spectral); spectralSyncLabel.setVisible(spectral);
+    // The panel divisions differ only when the graph is visible.
+    if(spectralPanelShown!=(spectral||wave)){spectralPanelShown=spectral||wave;repaint();}
+    talkSyncButton.setVisible(talk); talkSyncLabel.setVisible(talk);
+}
 void TransformAudioProcessorEditor::updateModuleStatus()
 {
+    updateCreativeVisibility();
     if (selectedModule == static_cast<int>(transform::modules::Id::tune))
         updateTunerDisplay();
     if (selectedModule == static_cast<int>(transform::modules::Id::grain))
@@ -5670,6 +6032,7 @@ void TransformAudioProcessorEditor::setPresetBrowserOpen(bool shouldOpen)
 
 void TransformAudioProcessorEditor::updatePresetBrowserVisibility()
 {
+    if(presetBrowserOpen) cancelFxOrderDrag();
     for (const auto& dial : dials)
     {
         const bool visible = dial.get() == themeDial
@@ -5794,6 +6157,8 @@ void TransformAudioProcessorEditor::updateSequencerTargetHighlights()
         const int bank = processor.assignedSequencerBank(transform::sequencer::targetChoiceForParameter(parameterId));
         dial->label.setTargetAppearance(bank >= 0, processor.sequencerColour(bank >= 0 ? bank : 0));
     }
+    const int waveBank=processor.assignedSequencerBank(transform::sequencer::wavetableFirstTargetChoice);
+    waveSelectorLabel.setTargetAppearance(waveBank>=0,processor.sequencerColour(waveBank>=0?waveBank:0));
     sequencerPanel->updateTargetHighlights();
 }
 
@@ -6823,6 +7188,14 @@ void TransformAudioProcessorEditor::paint(juce::Graphics& g)
             for (int i = 0; i < 4; ++i)
                 drawControlPanel(static_cast<float>(102 + i * 185), 98.0f, 179.0f, 134.0f);
         }
+        else if (selectedModule == static_cast<int>(transform::modules::Id::morph)
+                 && (morphModeButtons[transform::creative::spectralMode].getToggleState()
+                     || morphModeButtons[transform::wavetable::mode].getToggleState()))
+        {
+            drawControlPanel(18.0f,98.0f,106.0f,134.0f);
+            drawControlPanel(130.0f,98.0f,150.0f,134.0f);
+            drawControlPanel(286.0f,98.0f,550.0f,134.0f);
+        }
         else if (selectedModule == static_cast<int>(transform::modules::Id::vocoder)
               || selectedModule == static_cast<int>(transform::modules::Id::pitch)
               || selectedModule == static_cast<int>(transform::modules::Id::freq)
@@ -6920,15 +7293,7 @@ void TransformAudioProcessorEditor::resized()
             logoDrawable->getDrawableBounds(), logoArea).getSmallestIntegerContainer());
     else
         logoHitArea.setBounds(logoArea.toNearestInt());
-    for (int i = 0; i < static_cast<int>(transform::modules::count); ++i)
-    {
-        // 10 identical 76 px tabs, 5 px gaps, centred in the original 818 px panel.
-        const int x = 24 + i * 81;
-        const int width = 76;
-        moduleTabs[static_cast<size_t>(i)].setBounds(x, 65, width, 24);
-        // Coordinates are local to the tab button, not the editor.
-        modulePower[static_cast<size_t>(i)].setBounds(2, 3, 16, 18);
-    }
+    layoutFxSelectors();
     tunerDisplay.setBounds(38, 99, 280, 91);
     tuneScaleLabel.setBounds(50, 199, 50, 20);
     tuneScaleBox.setBounds(106, 199, 144, 20);
@@ -7064,8 +7429,109 @@ void TransformAudioProcessorEditor::resized()
     for (std::size_t i = 0; i < freezeModeButtons.size(); ++i)
         freezeModeButtons[i].setBounds(freezeVoiceModeButtons[0].getBounds()
             .withY(120 + static_cast<int>(i) * 15));
-    morphModeLabel.setBounds(22, 130, 98, 13);
-    centreRadioGroup(morphModeButtons, 18, 106, 146, 18, 18);
+    morphModeLabel.setBounds(22, 111, 98, 13);
+    centreRadioGroup(morphModeButtons, 18, 106, 127, 18, 18);
+    spectralDisplay.setBounds(136, 103, 138, 124);
+    // Match the two-row compact panel convention. Related controls are paired vertically.
+    constexpr std::array<int,14> spectralOrder {{0,2,4,6,7,9,13,1,3,5,8,10,11,12}};
+    for(std::size_t i=0;i<spectralOrder.size();++i)
+    {
+        const int x=286+static_cast<int>(i%7)*78, y=i<7?compactTopY:compactBottomY;
+        auto* dial=spectralDials[static_cast<std::size_t>(spectralOrder[i])];
+        dial->label.setBounds(x,y,78,14);
+        dial->slider.setBounds(x,y+14,78,44);
+    }
+    spectralDials[15]->label.setBounds(spectralDials[7]->label.getBounds());
+    spectralDials[15]->slider.setBounds(spectralDials[7]->slider.getBounds());
+    const auto spectralRateBounds=spectralDials[7]->slider.getBounds();
+    spectralSyncLabel.setBounds(spectralRateBounds.getRight()-18,spectralRateBounds.getY(),16,13);
+    spectralSyncButton.setBounds(spectralRateBounds.getRight()-17,spectralRateBounds.getY()+12,14,14);
+    waveSelectorLabel.setBounds(136,102,138,13);
+    waveSelector.setBounds(136,117,78,20);
+    waveImportButton.setBounds(218,117,56,20);
+    waveDisplay.setBounds(136,141,138,69);
+    // Keep both radio dots together on the LEFT of the dynamic caption,
+    // with Radiance's 18 px spacing. Do not span the graph width.
+    wavePageRail.setBounds(136,212,138,17);
+    for(std::size_t i=0;i<wavePageButtons.size();++i)
+        wavePageButtons[i].setBounds(136+static_cast<int>(i)*WavePageRail::radioPitch,
+                                     212,WavePageRail::radioPitch,17);
+    constexpr std::array<std::size_t,14> waveOrder {{
+        transform::wavetable::morph,transform::wavetable::shape,transform::wavetable::formant,
+        transform::wavetable::fm,transform::wavetable::vibRate,transform::wavetable::sub,transform::wavetable::gain,
+        transform::wavetable::robot,transform::wavetable::warp,transform::wavetable::smooth,
+        transform::wavetable::fmRatio,transform::wavetable::vibDepth,transform::wavetable::noise,transform::wavetable::blend }};
+    for(std::size_t i=0;i<waveOrder.size();++i)
+    {
+        const int x=286+static_cast<int>(i%7)*78,y=i<7?compactTopY:compactBottomY;
+        auto* dial=waveDials[waveOrder[i]];
+        dial->label.setBounds(x,y,78,14);
+        dial->slider.setBounds(x,y+14,78,44);
+    }
+    waveDials[transform::wavetable::division]->label.setBounds(waveDials[transform::wavetable::vibRate]->label.getBounds());
+    waveDials[transform::wavetable::division]->slider.setBounds(waveDials[transform::wavetable::vibRate]->slider.getBounds());
+    const auto waveRateBounds=waveDials[transform::wavetable::vibRate]->slider.getBounds();
+    waveSyncLabel.setBounds(waveRateBounds.getRight()-18,waveRateBounds.getY(),16,13);
+    waveSyncButton.setBounds(waveRateBounds.getRight()-17,waveRateBounds.getY()+12,14,14);
+    constexpr std::array<std::size_t,16> advancedWaveOrder {{
+        transform::wavetable::focus,transform::wavetable::flatten,transform::wavetable::metallic,
+        transform::wavetable::interval,transform::wavetable::emphasis,transform::wavetable::carrierMode,
+        transform::wavetable::attack,transform::wavetable::drift,
+        transform::wavetable::detail,transform::wavetable::pitchSmooth,transform::wavetable::oddEven,
+        transform::wavetable::intervalLevel,transform::wavetable::spread,transform::wavetable::carrierNote,
+        transform::wavetable::release,transform::wavetable::detune }};
+    // Eight equally spaced columns within the existing 550 px panel.
+    // Keep rotary/readout heights, native fonts and precise centre alignment.
+    // Give long captions the measured room needed for their separate drag
+    // marker rather than scaling the font or clipping the first colon.
+    for(std::size_t i=0;i<advancedWaveOrder.size();++i)
+    {
+        const int column=static_cast<int>(i%8);
+        const int left=286+column*550/8,right=286+(column+1)*550/8;
+        const int cellWidth=right-left,centre=(left+right)/2;
+        const int y=i<8?compactTopY:compactBottomY;
+        const auto index=advancedWaveOrder[i];
+        const auto placeHeading=[&](juce::Label& label)
+        {
+            const auto font=label.getFont();
+            const int required=static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(font,label.getText())
+                +2*juce::GlyphArrangement::getStringWidth(font,":: ")+6.0f));
+            const int width=juce::jmax(cellWidth,required);
+            label.setBounds(centre-width/2,y,width,14);
+        };
+        if(index==transform::wavetable::carrierMode)
+        {
+            waveCarrierLabel.setBounds(left,y,cellWidth,14);
+            centreRadioGroup(waveCarrierButtons,left,cellWidth,y+14,15,15);
+            // Preserve the former alphabetical display order without
+            // changing the parameter's Tracked/Fixed/MIDI identities.
+            constexpr std::array<int,3> displayOrder{{transform::wavetable::fixedCarrier,
+                transform::wavetable::midiCarrier,transform::wavetable::trackedCarrier}};
+            for(std::size_t row=0;row<displayOrder.size();++row)
+            {
+                auto& button=waveCarrierButtons[static_cast<std::size_t>(displayOrder[row])];
+                button.setBounds(button.getBounds().withY(y+14+static_cast<int>(row)*15));
+            }
+            continue;
+        }
+        auto* dial=waveDials[index];
+        placeHeading(dial->label);
+        // Same 13 px readout height and font, configured at creation.
+        dial->slider.setBounds(left,y+14,cellWidth,44);
+    }
+    constexpr std::array<int,12> talkOrder {{0,1,2,4,8,9,3,5,6,7,10,11}};
+    for(std::size_t i=0;i<talkOrder.size();++i)
+    {
+        const int x=133+static_cast<int>(i%6)*116, y=i<6?compactTopY:compactBottomY;
+        auto* dial=talkDials[static_cast<std::size_t>(talkOrder[i])];
+        dial->label.setBounds(x,y,114,14);
+        dial->slider.setBounds(x,y+14,114,44);
+    }
+    talkDials[13]->label.setBounds(talkDials[9]->label.getBounds());
+    talkDials[13]->slider.setBounds(talkDials[9]->slider.getBounds());
+    const auto talkRateBounds=talkDials[9]->slider.getBounds();
+    talkSyncLabel.setBounds(talkRateBounds.getRight()-18,talkRateBounds.getY(),16,13);
+    talkSyncButton.setBounds(talkRateBounds.getRight()-17,talkRateBounds.getY()+12,14,14);
     for (std::size_t i = 0; i < morphDials.size(); ++i)
     {
         const int x = 133 + static_cast<int>(i) * 78;
@@ -7083,7 +7549,7 @@ void TransformAudioProcessorEditor::resized()
         dial->slider.setBounds(x, y + 14, 87, 44);
     }
     vocoderCarrierLabel.setBounds(22, 101, 98, 13);
-    centreRadioGroup(vocoderCarrierButtons, 18, 106, 115, 15, 15);
+    centreRadioGroup(vocoderCarrierButtons, 18, 106, 114, 12, 12);
     vocoderBandsDial->label.setBounds(28, 176, 86, 13);
     vocoderBandsDial->slider.setBounds(28, 189, 86, 40);
     const std::array<Dial*, 7> deEssRow {{ deEssDials[0], deEssDials[5], deEssDials[1],
@@ -7223,8 +7689,9 @@ void TransformAudioProcessorEditor::GrainDisplay::paint(juce::Graphics& g)
 {
     const auto text = templateTheme::ink(*this, knobLabelColour);
     const auto grid = templateTheme::ink(*this, knobTrackColour);
-    const auto forward = templateTheme::ink(*this, knobIndicatorColour);
-    const auto reverse = templateTheme::ink(*this, linkLedColour);
+    const auto& palette = templateTheme::getPalette(getLookAndFeel());
+    const auto forward = templateTheme::colour(palette, templateTheme::grainForward);
+    const auto reverse = templateTheme::colour(palette, templateTheme::grainReverse);
     g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
     g.setColour(text);
     g.drawText("GRAIN ACTIVITY", 0, 0, getWidth(), 12, juce::Justification::centred);
@@ -7283,8 +7750,139 @@ void TransformAudioProcessorEditor::GrainDisplay::paint(juce::Graphics& g)
     g.setColour(text); g.drawText(juce::String(frame.activeCount) + " ACTIVE", 62, 111, getWidth() - 65, 11, juce::Justification::centredRight);
 }
 
+void TransformAudioProcessorEditor::showWaveImport()
+{
+    if(waveChooserActive)return;
+    const auto directory=TransformAudioProcessor::getDataDirectory().getChildFile("Wavetables");
+    directory.createDirectory();
+    waveChooserActive=true;
+    if(componentThemeEditor!=nullptr) componentThemeEditor->setExternalDialogActive(true);
+    waveFileChooser=std::make_unique<juce::FileChooser>("Import single-cycle waveform",directory,"*.wav",true,false,this);
+    const auto safeThis=juce::Component::SafePointer<TransformAudioProcessorEditor>(this);
+    waveFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safeThis](const juce::FileChooser& chooser)
+        {
+            const auto file=chooser.getResult();
+            juce::MessageManager::callAsync([safeThis,file]
+            {
+                if(auto* editor=safeThis.getComponent();editor!=nullptr && !editor->closingEditor)
+                {
+                    editor->waveChooserActive=false;
+                    editor->waveFileChooser.reset();
+                    if(file==juce::File())return;
+                    const auto result=editor->processor.importUserWave(file);
+                    editor->information.setText(result.wasOk()?"IMPORT WAVEFORM | "+file.getFileNameWithoutExtension()+" embedded in the current sound."
+                        :"IMPORT WAVEFORM | "+result.getErrorMessage(),juce::dontSendNotification);
+                    if(result.failed()) juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Import waveform",result.getErrorMessage(),"OK",editor);
+                }
+            });
+        });
+}
+
+void TransformAudioProcessorEditor::WaveDisplay::tick(TransformAudioProcessor& p)
+{
+    p.requestWaveGraph();
+    transform::wavetable::Frame next{};
+    if(p.readWaveGraph(next) && next!=frame)
+    {
+        frame=next;
+        repaint();
+    }
+}
+void TransformAudioProcessorEditor::WavePageRail::paint(juce::Graphics& g)
+{
+    const juce::Font font(juce::FontOptions(dca::compactRadio::headingFontSize,juce::Font::bold));
+    const juce::String caption=advancedPage?"ADVANCED":"MAIN";
+    const float y=static_cast<float>(getHeight())*.5f;
+    // One continuous horizontal connector passes underneath both radio
+    // rings and ends just before the fixed, left-aligned caption.
+    g.setColour(templateTheme::ink(*this,knobTrackColour).brighter(.20f));
+    g.drawLine(dca::compactRadio::centreX,y,static_cast<float>(captionX-3),y,1.0f);
+    g.setColour(templateTheme::ink(*this,knobLabelColour));
+    g.setFont(font);
+    g.drawText(caption,getLocalBounds().withTrimmedLeft(captionX),
+               juce::Justification::centredLeft,false);
+}
+
+void TransformAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
+{
+    using namespace transform::wavetable;
+    const auto area=getLocalBounds().toFloat().reduced(1);
+    g.setColour(templateTheme::ink(*this,juce::Colour(0xff10151b)));
+    g.fillRoundedRectangle(area,2);
+    g.setColour(templateTheme::ink(*this,knobTrackColour));
+    g.drawRoundedRectangle(area,2,1);
+    auto inner=area.reduced(4);
+    auto scopeArea=inner.removeFromTop(inner.getHeight()*.5f);
+    g.drawHorizontalLine(juce::roundToInt(scopeArea.getCentreY()),scopeArea.getX(),scopeArea.getRight());
+    float peak=.05f;
+    for(int i=0;i<graphSize;++i)peak=std::max(peak,std::abs(frame[static_cast<std::size_t>(i)]));
+    juce::Path path;
+    for(int i=0;i<graphSize;++i)
+    {
+        const float x=scopeArea.getX()+scopeArea.getWidth()*static_cast<float>(i)/(graphSize-1);
+        const float y=scopeArea.getCentreY()-frame[static_cast<std::size_t>(i)]/peak*scopeArea.getHeight()*.44f;
+        if(i==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
+    }
+    const auto& palette=templateTheme::getPalette(getLookAndFeel());
+    g.setColour(templateTheme::colour(palette,templateTheme::wavetableWave));
+    g.strokePath(path,juce::PathStrokeType(1.0f));
+    inner.removeFromTop(3);
+    g.setColour(templateTheme::colour(palette,templateTheme::wavetableFft));
+    const float width=inner.getWidth()/partials;
+    for(int i=0;i<partials;++i)
+    {
+        const float db=20.0f*std::log10(std::max(frame[static_cast<std::size_t>(graphSize+i)],1.e-6f));
+        const float height=inner.getHeight()*juce::jlimit(0.0f,1.0f,(db+72.0f)/72.0f);
+        g.fillRect(inner.getX()+static_cast<float>(i)*width,inner.getBottom()-height,width*.82f,height);
+    }
+}
+
+void TransformAudioProcessorEditor::SpectralDisplay::tick(TransformAudioProcessor& p)
+{
+    p.requestSpectrum();
+    p.readSpectrum(input,output);
+    repaint();
+}
+void TransformAudioProcessorEditor::SpectralDisplay::paint(juce::Graphics& g)
+{
+    const auto& palette=templateTheme::getPalette(getLookAndFeel());
+    const auto inputColour=templateTheme::colour(palette,templateTheme::spectralInput).withAlpha(.42f);
+    const auto outputColour=templateTheme::colour(palette,templateTheme::spectralOutput);
+    const auto area=getLocalBounds().toFloat().reduced(1.0f);
+    g.setColour(templateTheme::ink(*this,juce::Colour(0xff10151b)));
+    g.fillRoundedRectangle(area,2.0f);
+    g.setColour(templateTheme::ink(*this,knobTrackColour));
+    g.drawRoundedRectangle(area,2.0f,1.0f);
+    const auto graph=area.reduced(3.0f).withTrimmedBottom(10.0f);
+    const float w=graph.getWidth()/static_cast<float>(input.size());
+    const auto height=[&](float value)
+    {
+        const float level=20.0f*std::log10(std::max(value,1.0e-6f));
+        return graph.getHeight()*juce::jlimit(0.0f,1.0f,(level+80.0f)/80.0f);
+    };
+    for(std::size_t i=0;i<input.size();++i)
+    {
+        const float x=graph.getX()+static_cast<float>(i)*w;
+        const float h=height(input[i]), selected=height(output[i]);
+        g.setColour(inputColour);
+        g.fillRect(x,graph.getBottom()-h,w,h);
+        g.setColour(outputColour);
+        g.fillRect(x,graph.getBottom()-selected,w,selected);
+    }
+    g.setColour(templateTheme::ink(*this,knobValueColour));
+    g.setFont(juce::Font(juce::FontOptions(8.0f,juce::Font::plain)));
+    g.drawText("IN / RESYNTH",getLocalBounds().removeFromBottom(11),juce::Justification::centred);
+}
 void TransformAudioProcessorEditor::timerCallback()
 {
+    if(currentFxOrder()!=fxOrderShown)
+    {
+        cancelFxOrderDrag();
+        layoutFxSelectors();
+        repaint();
+    }
+    if(!isShowing()) cancelFxOrderDrag();
     processor.serviceComponentTheme();
     if (observedThemeRevision != processor.componentThemeRevision())
     {
@@ -7292,7 +7890,18 @@ void TransformAudioProcessorEditor::timerCallback()
         if (componentThemeEditor != nullptr) componentThemeEditor->refresh(true);
     }
     if (grainDisplay.isShowing()) grainDisplay.tick(processor);
-    if (componentThemeEditor != nullptr) componentThemeEditor->setExternalDialogActive(presetChooserActive || presetOverwriteWindow != nullptr || presetDeleteWindow != nullptr || presetFolderNameWindow != nullptr || (sequencerPanel != nullptr && sequencerPanel->isSequenceChooserActive()));
+    if(spectralDisplay.isShowing()) spectralDisplay.tick(processor);
+    if(waveDisplay.isShowing())
+    {
+        waveDisplay.tick(processor);
+        const auto name=processor.getUserWaveName();
+        if(name!=shownWaveName)
+        {
+            shownWaveName=name;
+            waveSelector.setTooltip(name.isEmpty()?"Select a factory waveform or the embedded user wave.":"Select waveform. Embedded user wave: "+name);
+        }
+    }
+    if (componentThemeEditor != nullptr) componentThemeEditor->setExternalDialogActive(presetChooserActive || waveChooserActive || presetOverwriteWindow != nullptr || presetDeleteWindow != nullptr || presetFolderNameWindow != nullptr || (sequencerPanel != nullptr && sequencerPanel->isSequenceChooserActive()));
     if (midiLearnOverlay != nullptr && midiLearnOverlay->isVisible()) midiLearnOverlay->refresh();
     if (deEssMeter.isVisible()) deEssMeter.setReduction(processor.getDeEssReductionDb());
     if (channelMeter.isVisible()) channelMeter.setReduction(processor.getChannelReductionDb());

@@ -1,5 +1,109 @@
 # Transform Changelog
 
+## 1.50.11 — Independent Morph Spectral and Grain display colours — 26 December 2026
+
+- Extend the Wavetable display colour approach to MORPH Spectral and GRAIN: add independent colours for input spectrum, resynthesised spectrum, forward grains and reverse grains (including the corresponding FWD/REV legend). Preserve the original factory inks, opacity, graph geometry, text and shared outline/grid colours.
+- Store these four additional roles alongside the Wavetable wave and FFT roles in named XML themes and the complete global active theme. Older themes lacking the roles use factory defaults; no DSP, parameter or preset schema changes. README and Resources unchanged.
+
+## 1.50.10 — Wavetable NOTE availability and display theme colours — 26 December 2026
+
+- Disable and grey out the NOTE knob and heading in Tracked carrier mode, without hiding or resetting the control. Re-enable it in Fixed and MIDI modes, including MIDI's fallback note. Update the enabled state from the existing parameter attachment on mode selection, automation and state recall.
+- Add two distinct component theme colours, Wavetable wave display and Wavetable FFT display, for the upper trace and lower spectrum bars respectively. Both default to the original gold (#D2B84F). The existing XML theme and global active-theme store persist both colours; older themes with missing roles use their factory defaults. Keep the display layout, other colours and DSP unchanged.
+
+## 1.50.9 — Wavetable UI consistency and CPU optimisations — 26 December 2026
+
+- Replace the CARRIER dropdown with three standard amber radio options, FIXED, MIDI and TRACKED. Preserve carrier DSP, host automation and MIDI Learn. Remove CARRIER from the sequencer destination list entirely; retain the existing NOTE knob and all other destinations. Schema 17 contains 214 targets. When loading an experimental schema 16 state, discard the removed assignment and translate only the subsequent target indices so that other destinations cannot be redirected accidentally. Previous released schemas retain their existing completion rules.
+- Display INT MIX as a bipolar balance with a centre detent and centre-origin radial arc: -100% primary only, 0% equal power, 100% secondary only (when the interval voice is engaged). Preserve the underlying 0–100 power-balance mapping and factory value 35 (-30% in the new signed display). Match the signed host parameter text and its inverse parser.
+- Use Transform's existing guarded SteppedComboBox wheel behaviour for WAVEFORM to prevent duplicate same-direction steps. Keep the alphabetical choices, including Triangle, and existing parameter identities.
+- Move the dynamic MAIN/ADVANCED caption 10 px right and extend its right-hand connector by exactly 10 px. Leave both radio dots, the waveform graph, native fonts, knob grid and overall GUI width unchanged.
+- Cache waveform power and phase data, FFT magnitudes, phase dispersion and spectral weights; remove redundant per-channel calculations and skip neutral or unused work. Repaint the wavetable display only when its published snapshot changes. Retain the FFT size, latency, detector precision, synthesis and envelope behaviour.
+- Standalone comparison renders against v1.50.8 (three factory-wave configurations and an imported-waveform change) are bit-identical. Multi-rate mono/stereo regression passes at 16/44.1/48/96/192/384 kHz. Verify all 214 unique sequencer destinations and the schema 16 index translation. Actual Windows JUCE compilation, host wheel events and DAW CPU usage require verification. README and Resources unchanged.
+
+## 1.50.8 — Wavetable carrier, secondary voice and envelope controls — 26 December 2026
+
+- Extend the ADVANCED page to eight evenly spaced columns and two rows, keeping the existing panel dimensions, MAIN page, waveform and import controls, live display and corrected linked page-selector geometry. Retain the original rotary/readout heights, native heading fonts and measured drag-marker room. Pair INTERVAL/INT MIX, CARRIER/NOTE, ATT/REL and DRIFT/DETUNE vertically.
+- INT MIX (0–100%, default 35%) controls the secondary/primary carrier power balance. DETUNE (−100 to 100 cents, default 0) offsets the secondary voice from INTERVAL and can create a detuned unison with INTERVAL off. Preserve the existing smooth layer transitions, stereo panning and Nyquist protection.
+- CARRIER lists Fixed, MIDI and Tracked alphabetically, with Tracked as factory default. Fixed/MIDI use a destination harmonic grid while retaining the input spectral envelope; NOTE selects C0–C8 (default A3). MIDI uses the most recently held note across channels, returns to earlier held notes on release, honours velocity-zero note-off and channel all-notes-off, and falls back to NOTE when no note is held. Route note events through the existing sample-ordered MIDI loop; synthesise changes at the next FFT frame. A small power-compensated root component preserves the selected note when FFT resolution requires a coarse harmonic grid.
+- ATT (AUTO or 1–500 ms) and REL (AUTO or 1–1,000 ms) independently shape spectral-partial and total carrier energy envelopes. AUTO retains the original SMOOTH response; explicit attack overrides EMPHASIS's accelerated attack, and the corrected normalisation preserves explicit envelopes instead of cancelling them. Preserve the last tracked pitch during silent release tails. NOISE retains its original diffuse articulation path.
+- DRIFT (0–100%) creates independently moving harmonic pitch variations up to 60 cents in either direction; integrate the drift into the primary and interval phase grids so it remains effective at ROBOT 100%. Zero is neutral and generated VIBRATO remains separate.
+- Append seven destinations 209–215 with all previous 208 identities retained. State schema 16 accepts verified schemas 15–9 through the existing factory-default completion loader. No new audio-path latency, MIDI mapping policy changes or DSP changes to other FX. All new controls are automatable, MIDI Learn and sequencer eligible.
+- Standalone targeted tests at 48 kHz verify 220 Hz primary/329.6 Hz secondary, +50 cent unison detune, fixed 440 Hz carrier, MIDI priority and release fallback, audible independent amplitude attack/release, and increased frequency variation with DRIFT. Two prior renders are bit-identical with the new controls at factory defaults. Regression passes at 16/44.1/48/96/192/384 kHz, mono and stereo, extreme modulation, graph publication, unchanged latency and AUTO tail. Verify all 215 unique destinations and the original 208-entry prefix. Actual Windows JUCE build, visual layout, host preset recall and host MIDI routing remain unverified. README and Resources unchanged.
+
+## 1.50.7 — Wavetable page selector layout correction — 26 December 2026
+
+- Place both amber page-selector radio dots together on the left, 18 px apart, linked by one horizontal line to a single fixed-position MAIN/ADVANCED caption on their right. Adapt the supplied Radiance reference to the existing row below the waveform display; the dots no longer span the width of the graph.
+- Preserve the original display bounds, native fonts, rotary grid, radio selection state, theme colours, parameter identities and all v1.50.6 DSP. No parameter or preset schema changes. README and Resources are untouched.
+
+## 1.50.6 — Wavetable selector and advanced response refinements — 26 December 2026
+
+- Step WAVEFORM by exactly one visible entry per conventional wheel event and use the existing integer-choice attachment for the host parameter. Preserve the seven ordered options, including Triangle, the original IDs, menu selection and automation.
+- Replace the separate MAIN/ADVANCED captions with a theme-coloured linked pair of amber radio dots and a single dynamic heading, adapted to the existing horizontal row directly beneath the waveform display. Keep display bounds, fonts at native sizes, knob grid, and per-instance page recall.
+- FOCUS now changes the reconstructed low/upper spectral balance in addition to pitch-detector bias. Use smooth bipolar weighting with up to 28 dB relative spectral contrast, existing RMS compensation and attenuation of unwanted diffuse residuals; it is not source separation. Centre restores the previous behaviour.
+- FLATTEN averages natural pitch motion more strongly before selecting a held chromatic note and applies additional partial-frequency locking independently of ROBOT. Preserve intentional note changes and generated vibrato. EMPHASIS sharpens peak/weak-partial contrast after waveform expansion, including generated overtones, and accelerates attack response.
+- No new parameters, parameter identity or preset schema changes; keep schema 15, all 208 targets, latency, MIDI mapping and theme behaviour. Existing settings with these three controls at zero are bit-identical in the previous screenshot render. Standalone tests confirm increased spectral contrast, stronger vibrato stabilisation and finite modulation, graph, latency and silence at 16/44.1/48/96/192/384 kHz in mono and stereo. Windows/JUCE build, actual GUI wheel behaviour and host listening remain to be verified.
+- Keep README and Resources unchanged.
+
+## 1.50.5 — Wavetable secondary voice and spectral shaping — 26 December 2026
+
+- Complete the planned Wavetable ADVANCED controls while keeping the MAIN page, waveform display/import, FX selectors and GUI dimensions unchanged. Arrange the nine advanced controls in five aligned columns and two native-size rotary rows, with related controls paired vertically.
+- INTERVAL adds a separately phase-advanced harmonic/metallic reconstruction from -24 to +24 semitones, with OFF at zero. The additional voice receives 35% of carrier power at full engagement; smooth interval transitions, transpose the FM sidebands, and return power to the primary voice near Nyquist.
+- SPREAD provides complementary equal-power upper-partial stereo panning without delay or polarity inversion, and opposite panning for the interval voice. The independent bass and fundamental retain their original image; mono operation is unchanged.
+- ODD/EVEN is bipolar harmonic balance after waveform expansion, with negative values favouring odd and positive values even harmonics. DETAIL is bipolar frequency-domain resolution shaping: left redistributes spectral-envelope power to nearby harmonic regions; right retains independently resolved close peaks through continuous power reassignment. Zero retains original behaviour and FFT latency is unchanged.
+- Append automation/MIDI Learn/sequencer destinations 205–208. State schema 15 accepts schemas 14/13/12/11/10/9 using factory-default completion. Preserve all existing target identities and the GUI-only page selection.
+- Standalone tests confirm a bit-for-bit v1.50.4 match for both previous screenshot settings and nonzero previous advanced controls when the new controls are zero. Verify +7/-12-semitone secondary voice, odd/even contrast, stereo/mono behaviour, and positive/negative DETAIL. Mono/stereo checks at 16/44.1/48/96/192/384 kHz pass latency, extreme modulation, live graph and silence. The original 204-target prefix is unchanged. Windows/JUCE build, actual host recall and GUI appearance remain unverified.
+
+## 1.50.4 — Advanced Wavetable controls — 26 December 2026
+
+- Add MAIN and ADVANCED amber radio selectors below the live waveform/spectrum display, keeping the original fourteen controls, waveform selector, import button, FX tabs, plugin dimensions and fonts. The five new knobs occupy an evenly spaced row; only the graph height is reduced to accommodate the page selectors. Page selection is per-instance editor state and does not alter the sound, presets, or modulation.
+- FOCUS (bipolar): centre uses the v1.50.3 automatic detector; negative values bias toward bass with a low-passed analysis path, positive toward vocals/midrange through the focused high-pass analysis. This directs pitch estimation, not source separation or an output filter.
+- FLATTEN: chromatic pitch hold with note-change hysteresis suppresses natural variation without disabling generated vibrato. Independent P SMOOTH adjusts the automatic pitch time constant in both directions and adds measured-partial smoothing on the positive side.
+- EMPHASIS: increase local spectral contrast and respond faster to spectral attacks as emphasis rises. METALLIC: blend independently phase-advanced, stretched inharmonic carriers with power-normalised harmonic carriers and Nyquist protection.
+- All five new parameters default to zero; existing settings retain the v1.50.3 sound. Cache cumulative waveform spectral power for reduced repeated calculations. Preserve the fixed shared MORPH latency, other DSP, user waveform data, and no allocations or locks in the audio callback.
+- Append sequencer/MIDI Learn/automation destinations 200–204 while retaining all prior indices. State schema 14 accepts verified schemas 13/12/11/10/9 using factory-default completion. MAIN/ADVANCED selection is saved in DAW instance state only.
+- A standalone render using the corrected dry loop and previous screenshot settings is bit-identical to v1.50.3 at neutral advanced values. Individual controls change the generated audio; synthetic vibrato tests confirm pitch flattening, and tests at 16/44.1/48/96/192/384 kHz in mono and stereo pass latency, extreme modulation, graph, mode transition and silence checks. All 204 destination IDs and the unchanged 199-entry prefix are verified. Windows/JUCE build, GUI appearance, and actual host recall/listening remain unverified.
+
+## 1.50.3 — Full-spectrum Wavetable reconstruction — 26 December 2026
+
+- Base this release on v1.50.1; the discarded v1.50.2 articulation experiment is not included.
+- Replace the 64-partial monophonic RMS-driven bank with a 2,048-point overlap-add spectral sinusoidal engine covering the entire resolvable audio spectrum. Reconstruct local frequency-region energy, including when pitch tracking is uncertain, and distribute waveform-derived overtones from each occupied region rather than only the detected fundamental.
+- Combine broad and focused pitch detection automatically; retain an independent low-frequency region and a fallback carrier grid. ROBOT tightens harmonic frequency and phase alignment; SMOOTH controls spectral amplitude movement independently of internal pitch smoothing. Keep phase warp, spectrum tilt, formant remapping, waveform import, audio-rate FM sidebands, vibrato and sub octave.
+- NOISE now retains only diffuse upper-frequency articulation, never the whole unpitched waveform. Add phase dispersion and stereo-linked soft peak protection before GAIN to control excessively sharp resynthesis peaks.
+- Preserve the existing 2,048-sample MORPH delay via parallel aligned reconstruction and the existing Spectral delay; unchanged total chain latency, GUI layout, parameter identities, state schema, user waveform format and other modes.
+- Corrected 48 kHz dry-loop standalone rendering at the supplied screenshot settings: energy above 300 Hz rises from approximately 3.8% (v1.50.1) to 32.6%; the reconstructed waveform is substantially less correlated with the latency-aligned original. This is an engineering comparison, not a vocal-isolation or subjective sound-quality test.
+- Standalone tests pass at 16/44.1/48/96/192/384 kHz in mono and stereo, including exact neutral latency, extreme automation, graph snapshots, mode transitions and silence. Representative non-Wavetable chain output is bit-identical to v1.50.1. Windows/JUCE build and listening in PHI remain unverified.
+
+## 1.50.1 — Windows wavetable import build fix — 26 December 2026
+
+- Resolve MSVC C2589 in WAV import by using JUCE jmin/jmax instead of the Windows-conflicting std::min/std::max calls. Preserve the interpolation and waveform import behaviour.
+- The build batch now reads the version directly from CMake, including v1.50.1. No DSP or preset schema changes.
+
+## 1.50.0 — Wavetable vocal resynthesis — 26 December 2026
+
+- Add Wavetable as MORPH's fifth mode with the existing three-panel layout, native caption fonts, centred drag headings, independent waveform choice and IMPORT button. Keep all ten FX buttons and existing GUI width.
+- Add pitch-tracked analysis/resynthesis of up to 64 harmonics, adjustable harmonic quantisation, spectral morphing, shape, phase warp, envelope smoothing, formant shift, unvoiced retention, audio-rate FM, generated vibrato, sub octave and wet gain/blend. Vibrato uses the separate free/straight/triplet host-sync controls.
+- Include six original factory waveforms and a single-cycle WAV importer. Store one validated 1,024-sample User waveform and its name inside each effect preset and DAW project; no external file is needed for recall. The audio thread receives prepared coefficients through a lock-free mailbox. User defaults to Sine when not imported.
+- Draw live resynthesised waveform and partial amplitudes only when requested. Preserve the existing fixed MORPH latency, FX reordering, other engines and global theme behaviour.
+- Append 17 parameter/target identities (183–199). State schema 13 accepts schemas 12, 11, 10 and 9, completing the new fields from factory defaults. MIDI assignments remain project-instance-only.
+- Standalone engine and chain tests at multiple rates confirm factory/user waveform differences, neutral morph, fixed latency, finite extreme settings and waveform codec validation. Windows/JUCE compilation, visual layout and actual host/preset testing remain outstanding.
+
+## 1.49.1 — FX order drag, centred headings and warning fix — 26 December 2026
+
+- Resolve MSVC C4244 by resetting the float wet amount and double phase separately. Centre native-size Spectral and Talk Box captions independently of the preceding sequencer drag marker; keep the rest of the interface unchanged.
+- Port Dynamis’s caption drag gesture, four-pixel threshold, floating button snapshot, destination outline and swap-on-release behaviour to Transform. The independent power LEDs remain unchanged.
+- Give Transform eight reorderable processing stages (40,320 permutations) across ten buttons. TUNE/PITCH/HARMONY stay together as one movable linked group; factory tab order reflects the existing signal flow. Keep their shared pitch analysis and processing relationship.
+- Persist the processing order with instance and effect preset state as an automatable integer; schema 12 accepts schema 11, 10 and 9, preserving factory order for older states.
+- Fade to latency-aligned gate-conditioned input before switching, then hold through the fixed delay and fade back. Independently delay original dry and dynamically align the internal/external Vocoder carrier to preceding stages without allocating on the audio thread or changing reported latency.
+- Standalone tests verify all 40,320 orders, every slot swap, group adjacency, delay alignment, and changed DSP output after swapping noncommuting effects. Windows/JUCE build and visual host testing outstanding.
+
+## 1.49.0 — Spectral resynthesis and Talk Box — 26 December 2026
+
+- Add Spectral as the fourth MORPH radio option and Talk Box as the fifth VOCODER mode option; retain the existing algorithms, module power controls, ten-button layout and GUI width.
+- Add independent FFT resynthesis, frequency/level selection, per-bin attack/release, dissolve randomisation, tempo-synced rate, stereo unlinking and phase manipulation, low pass, local blend and wet gain. The live graph uses real audio-thread spectral data.
+- Add input-driven four-formant vowel morphing, formant shift, resonance, bandwidth, level-triggered envelope, six modulation waveforms, synced/free rate and local mix. No carrier or MIDI notes are needed.
+- Match Dynamis FX LED colour #42D6FF. Preserve size and hit area. Append 30 independent destinations (182 total), schema 11 with schema 10/9 compatibility, unchanged prior IDs and defaults.
+- Add a constant compensated 2,048-sample spectral stage to the existing latency (4,096 total at 48 kHz); preserve dry and carrier alignment. Existing DSP engines are unchanged except for new mode names.
+- Standalone C++ engine tests passed; Windows/JUCE build and live host/visual tests outstanding.
+
 ## 1.48.0 — Template v0.1.80 sequencer, Gate and complete global themes — 17 December 2026
 
 - Transfer Template's three-bank sequencer and shared panel geometry, bank power and Sine defaults, per-target Depth/Phase, exclusive ownership and Keep/Move transfer, independent Gate clock and coherent markers.

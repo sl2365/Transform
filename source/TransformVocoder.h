@@ -8,7 +8,7 @@
 
 namespace transform::vocoder
 {
-inline constexpr std::array<const char*, 4> carrierNames {{ "Saw", "Pulse", "Noise", "Sidechain" }};
+inline constexpr std::array<const char*, 5> carrierNames {{ "Saw", "Pulse", "Noise", "Sidechain", "Talk Box" }};
 inline constexpr std::array<const char*, 6> bandNames {{ "8", "12", "16", "24", "32", "48" }};
 inline constexpr std::array<int, 6> bandCounts {{ 8, 12, 16, 24, 32, 48 }};
 struct Controls { float attack=5, release=45, formant=0, width=100, noise=0, blend=0; int carrier=0, bands=3; float bandwidth=100, detune=0, unvoiced=65; float shift=0, contour=0, compand=0, modIn=0, carIn=0, harmonic=0, sub=0; };
@@ -46,7 +46,7 @@ class Engine
 public:
     void prepare(double rate, int channels, int delay) {
         sr=std::max(8000.0,rate); stereo=channels>1;
-        delayL.assign(static_cast<std::size_t>(std::max(0,delay)),0.0f); delayR=delayL; delayGate=delayL;
+        delayL.assign(static_cast<std::size_t>(std::max(0,delay)),0.0f); delayR=delayL; delayGate=delayL; delayLength=delayL.size();
         fadeStep=static_cast<float>(1/(sr*.02)); smooth=coefficient(20); voiceAttack=coefficient(5); voiceRelease=coefficient(35); noiseLP=coefficient(.05f);
         consonantLP=static_cast<float>(-std::expm1(-2*pi*2000.0/sr));
         gateAttackStep=static_cast<float>(1/(sr*.005)); gateReleaseStep=static_cast<float>(1/(sr*.035));
@@ -60,6 +60,15 @@ public:
         bandwidthNow=-1; bandGain=bandGainNow=1; detuneValue=-1; detuneL=detuneR=1; unvoiced=unvoicedNow=0; consonants={}; noteGate=0; lastGate=0; externalEnv=0; headroomGain=1; sleeping=true;
         std::fill(delayL.begin(),delayL.end(),0.0f); std::fill(delayR.begin(),delayR.end(),0.0f); std::fill(delayGate.begin(),delayGate.end(),0.0f);
         for(auto& channel : bank) channel.clear();
+    }
+    // The vector capacity is allocated once at prepare. Only the active ring
+    // length changes when the vocoder moves before/after a latency-bearing stage.
+    void setInputLatency(int delay) noexcept
+    {
+        const auto next=std::min(delayL.size(),static_cast<std::size_t>(std::max(0,delay)));
+        if(delayLength==next) return;
+        delayLength=next;delayPos=validDelay=0;lastGate=externalEnv=0;
+        for(auto& ch:bank) ch.clearCarrier();
     }
     void disable() noexcept { enabled=false; for(auto& v:voices) v.held=false; }
     bool acceptsMidi() const noexcept { return enabled; }
@@ -199,11 +208,11 @@ public:
         };
         if(harmonicNow>1e-6f || carGainNow!=1.0f || std::abs(carrierL)>1.0f || std::abs(carrierR)>1.0f) { carrierL=enrich(carrierL); carrierR=enrich(carrierR); }
         // Align both internal and external carriers with the existing lead delay.
-        if(!delayL.empty()) {
-            const float dl=validDelay>=delayL.size()?delayL[delayPos]:0, dr=validDelay>=delayR.size()?delayR[delayPos]:0;
-            const float dg=validDelay>=delayGate.size()?delayGate[delayPos]:0;
-            delayL[delayPos]=carrierL; delayR[delayPos]=carrierR; delayGate[delayPos]=activity; if(++delayPos==delayL.size()) delayPos=0;
-            if(validDelay<delayL.size()) ++validDelay;
+        if(delayLength>0) {
+            const float dl=validDelay>=delayLength?delayL[delayPos]:0, dr=validDelay>=delayLength?delayR[delayPos]:0;
+            const float dg=validDelay>=delayLength?delayGate[delayPos]:0;
+            delayL[delayPos]=carrierL; delayR[delayPos]=carrierR; delayGate[delayPos]=activity; if(++delayPos==delayLength) delayPos=0;
+            if(validDelay<delayLength) ++validDelay;
             carrierL=dl; carrierR=dr; activity=dg;
         }
         if(mode==3) {
@@ -332,6 +341,6 @@ private:
     std::array<ConsonantState,2> consonants{};
     float noteGate=0, lastGate=0, externalEnv=0, gateAttackStep=0, gateReleaseStep=0, carrierAttack=0, carrierRelease=0;
     float headroomGain=1, headroomRelease=0;
-    std::vector<float> delayL,delayR,delayGate; std::size_t delayPos=0,validDelay=0;
+    std::vector<float> delayL,delayR,delayGate; std::size_t delayPos=0,validDelay=0,delayLength=0;
 };
 }

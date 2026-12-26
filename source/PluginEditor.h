@@ -16,6 +16,7 @@ public:
     explicit TransformAudioProcessorEditor(TransformAudioProcessor&);
     ~TransformAudioProcessorEditor() override;
     void paint(juce::Graphics&) override;
+    void paintOverChildren(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseEnter(const juce::MouseEvent&) override;
@@ -332,14 +333,67 @@ private:
     std::array<dca::compactRadio::LedLabelToggle, transform::freeze::modeNames.size()> freezeModeButtons;
     std::array<dca::compactRadio::LedLabelToggle, transform::freeze::directionNames.size()> freezeDirectionButtons;
     std::unique_ptr<juce::ParameterAttachment> freezeModeAttachment, freezeDirectionAttachment;
+    std::array<Dial*, transform::creative::spectralInfo.size()> spectralDials {};
+    std::array<Dial*, transform::creative::talkInfo.size()> talkDials {};
+    dca::compactRadio::LedLabelToggle spectralSyncButton, talkSyncButton;
+    juce::Label spectralSyncLabel, talkSyncLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> spectralSyncAttachment, talkSyncAttachment;
+    class SpectralDisplay final : public juce::Component
+    {
+    public:
+        void tick(TransformAudioProcessor&);
+        void paint(juce::Graphics&) override;
+    private:
+        transform::creative::Spectrum input{}, output{};
+    } spectralDisplay;
+    std::array<Dial*, transform::wavetable::info.size()> waveDials {};
+    dca::compactRadio::LedLabelToggle waveSyncButton;
+    class WavePageRail final : public juce::Component
+    {
+    public:
+        // Radiance's 18 px radio spacing, rotated into a compact row.
+        static constexpr int radioPitch=18, captionX=49;
+        void setPage(bool advanced)
+        {
+            if(advancedPage!=advanced){advancedPage=advanced;repaint();}
+        }
+        void paint(juce::Graphics&) override;
+    private:
+        bool advancedPage=false;
+    } wavePageRail;
+    std::array<dca::compactRadio::LedLabelToggle,2> wavePageButtons;
+    juce::Label waveSyncLabel;
+    ParameterDragLabel waveSelectorLabel;
+    // Use the same guarded single-step wheel handler as TUNE and SEQ.
+    SteppedComboBox waveSelector;
+    juce::Label waveCarrierLabel;
+    std::array<dca::compactRadio::LedLabelToggle,transform::wavetable::carrierNames.size()> waveCarrierButtons;
+    juce::TextButton waveImportButton {"IMPORT"};
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> waveSyncAttachment;
+    std::unique_ptr<dca::SortedChoiceAttachment> waveSelectorAttachment;
+    std::unique_ptr<juce::ParameterAttachment> waveCarrierAttachment;
+    std::unique_ptr<juce::FileChooser> waveFileChooser;
+    bool waveChooserActive=false;
+    juce::String shownWaveName;
+    class WaveDisplay final : public juce::Component
+    {
+    public:
+        void tick(TransformAudioProcessor&);
+        void paint(juce::Graphics&) override;
+    private:
+        transform::wavetable::Frame frame{};
+    } waveDisplay;
+    void showWaveImport();
+    void updateCreativeVisibility();
+    bool spectralPanelShown=false;
     std::array<Dial*, 9> morphDials {};
     juce::Label morphModeLabel;
-    std::array<dca::compactRadio::LedLabelToggle, 3> morphModeButtons;
+    std::array<dca::compactRadio::LedLabelToggle, transform::morph::modeNames.size()> morphModeButtons;
     std::unique_ptr<juce::ParameterAttachment> morphModeAttachment;
     std::array<Dial*, 16> vocoderDials {};
     Dial* vocoderBandsDial = nullptr;
     juce::Label vocoderCarrierLabel;
-    std::array<dca::compactRadio::LedLabelToggle, 4> vocoderCarrierButtons;
+    std::array<dca::compactRadio::LedLabelToggle, transform::vocoder::carrierNames.size()> vocoderCarrierButtons;
     std::unique_ptr<juce::ParameterAttachment> vocoderCarrierAttachment;
     std::array<Dial*, 7> deEssDials {};
     std::array<Dial*, 12> channelDials {};
@@ -374,7 +428,56 @@ private:
     juce::Label versionLabel;
     ZoomHitButton logoHitArea;
     bool zoomMenuOpen = false;
-    std::array<juce::ToggleButton, transform::modules::count> moduleTabs;
+    class FxSelectorButton final : public juce::ToggleButton
+    {
+    public:
+        std::function<void(const juce::MouseEvent&, bool)> onOrderDrag;
+        std::function<void(const juce::MouseEvent&)> onOrderDrop;
+        void mouseDown(const juce::MouseEvent& event) override
+        {
+            if (onOrderDrag == nullptr) { juce::ToggleButton::mouseDown(event); return; }
+            held = isEnabled() && event.mods.isLeftButtonDown();
+            dragged = false;
+            if (held) setState(juce::Button::buttonDown);
+        }
+        void mouseDrag(const juce::MouseEvent& event) override
+        {
+            if (onOrderDrag == nullptr) { juce::ToggleButton::mouseDrag(event); return; }
+            if (!held || (!dragged && event.getDistanceFromDragStart() < 4)) return;
+            const bool firstMove = !dragged;
+            dragged = true;
+            onOrderDrag(event, firstMove);
+        }
+        void mouseUp(const juce::MouseEvent& event) override
+        {
+            if (onOrderDrag == nullptr) { juce::ToggleButton::mouseUp(event); return; }
+            const bool wasHeld = held, wasDragged = dragged;
+            held = dragged = false;
+            const bool inside = getLocalBounds().contains(event.getPosition());
+            setState(inside ? juce::Button::buttonOver : juce::Button::buttonNormal);
+            if (!wasHeld) return;
+            if (wasDragged)
+            {
+                if (onOrderDrop != nullptr) onOrderDrop(event);
+            }
+            else if (inside && isEnabled()) triggerClick();
+        }
+    private:
+        bool held = false, dragged = false;
+    };
+    std::array<FxSelectorButton, transform::modules::count> moduleTabs;
+    static constexpr int fxSelectorStart=24, fxSelectorWidth=76, fxSelectorPitch=81;
+    static juce::Rectangle<int> fxSelectorSlot(int slot) noexcept
+    { return {fxSelectorStart+slot*fxSelectorPitch,65,fxSelectorWidth,24}; }
+    static juce::Rectangle<int> fxStageSlot(int choice,int slot) noexcept;
+    int currentFxOrder() const noexcept;
+    void layoutFxSelectors();
+    void moveFxOrderDrag(const juce::MouseEvent&,transform::modules::FxStage,bool);
+    void finishFxOrderDrag(const juce::MouseEvent&);
+    void cancelFxOrderDrag();
+    int fxOrderShown=-1,fxDragChoice=-1,fxDragFrom=-1,fxDragTo=-1;
+    juce::Point<int> fxDragPoint;
+    juce::Image fxDragImage;
     std::array<dca::compactRadio::LedLabelToggle, transform::modules::count> modulePower;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,
                transform::modules::count> moduleAttachments;

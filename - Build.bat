@@ -13,7 +13,6 @@ pause
 exit /b %BUILD_EXIT_CODE%
 
 :run_build
-title Transform - Build
 set "PROJECT_ROOT=%~dp0"
 set "SOURCE_DIR=%PROJECT_ROOT%source"
 set "BUILD_DIR=%PROJECT_ROOT%build"
@@ -24,8 +23,15 @@ set "JUCE_CACHE_MARKER=%BUILD_DIR%\.juce-9.0.4"
 set "BUNDLE_BINARY=%BUILD_DIR%\Transform_artefacts\Release\VST3\Transform.vst3\Contents\x86_64-win\Transform.vst3"
 set "FINAL_PLUGIN=%DIST_DIR%\Transform.vst3"
 
+rem Read the version from the same CMake project used to build the plugin.
+if not exist "%SOURCE_DIR%\CMakeLists.txt" goto :missing_source
+set "PLUGIN_VERSION="
+for /f "usebackq tokens=1,2,3" %%A in ("%SOURCE_DIR%\CMakeLists.txt") do if /i "%%A"=="project(Transform" if /i "%%B"=="VERSION" set "PLUGIN_VERSION=%%C"
+if not defined PLUGIN_VERSION goto :version_not_found
+title Transform - v%PLUGIN_VERSION% Build
+
 echo.
-echo Transform 64-bit VST3 - v1.48.0 Build
+echo Transform 64-bit VST3 - v%PLUGIN_VERSION% Build
 echo ======================================
 echo.
 
@@ -41,7 +47,7 @@ echo.
 echo [1/4] Checking requirements...
 if not exist "%CMAKE_EXE%" goto :missing_cmake
 if not exist "%JUCE_CMAKE%" goto :missing_juce
-for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h TransformModules.h TransformGrain.h TransformSequencer.h SharedHeaderLayout.h SortedChoiceAttachment.h ThemePalette.h ComponentThemeEditor.h ThemeBackdrop.h SharedThemeStore.h PresetStateCompatibility.h SequencerTargetOwnership.h) do (
+for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h TransformModules.h TransformGrain.h TransformCreativeModes.h TransformWavetable.h TransformSequencer.h SharedHeaderLayout.h SortedChoiceAttachment.h ThemePalette.h ComponentThemeEditor.h ThemeBackdrop.h SharedThemeStore.h PresetStateCompatibility.h SequencerTargetOwnership.h) do (
     if not exist "%SOURCE_DIR%\%%F" goto :missing_source
 )
 if not exist "%PROJECT_ROOT%Resources\logo.png" goto :missing_logo
@@ -83,6 +89,9 @@ echo   - PASS: Required files
 echo Output: %FINAL_PLUGIN%
 echo No plugin installed automatically.
 exit /b 0
+:version_not_found
+echo FAIL: Could not read the project version from %SOURCE_DIR%\CMakeLists.txt
+goto :failed
 :missing_cmake
 echo FAIL: CMake missing: %CMAKE_EXE%
 goto :failed

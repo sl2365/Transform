@@ -15,6 +15,12 @@ class TransformAudioProcessor final : public juce::AudioProcessor, private juce:
 public:
     void requestGrainActivity() noexcept { moduleChain.requestGrainActivity(); }
     bool readGrainActivity(transform::grain::Activity& result) const noexcept { return moduleChain.readGrainActivity(result); }
+    void requestSpectrum() noexcept { moduleChain.requestSpectrum(); }
+    void readSpectrum(transform::creative::Spectrum& input, transform::creative::Spectrum& output) const noexcept { moduleChain.readSpectrum(input,output); }
+    void requestWaveGraph() noexcept { moduleChain.requestWaveGraph(); }
+    bool readWaveGraph(transform::wavetable::Frame& result) const noexcept { return moduleChain.readWaveGraph(result); }
+    juce::Result importUserWave(const juce::File&);
+    juce::String getUserWaveName() const;
     TransformAudioProcessor();
     ~TransformAudioProcessor() override;
 
@@ -39,6 +45,8 @@ public:
     int getEditorModule() const noexcept { return editorModule.load(std::memory_order_relaxed); }
     void setEditorModule(int index) noexcept
     { editorModule.store(juce::jlimit(0, static_cast<int>(transform::modules::count) - 1, index), std::memory_order_relaxed); }
+    bool getWaveAdvancedPage() const noexcept { return waveAdvancedPage.load(std::memory_order_relaxed); }
+    void setWaveAdvancedPage(bool advanced) noexcept { waveAdvancedPage.store(advanced,std::memory_order_relaxed); }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
@@ -120,8 +128,11 @@ public:
 private:
     static templateTheme::SharedThemeStore& sharedTheme();
     std::atomic<int> editorModule { 0 };
+    std::atomic<bool> waveAdvancedPage { false };
     std::atomic<int> editorZoomPercent { 100 };
     void ensureInitPreset() const;
+    static bool decodeUserWave(const juce::ValueTree&, transform::wavetable::Cycle&);
+    void restoreUserWave(const juce::ValueTree&);
     void initialiseInterfaceState();
     void stripInstanceProperties(juce::ValueTree&);
     void dispatchMidiValue(const juce::String&, int);
@@ -155,7 +166,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 10;
+    static constexpr int stateSchemaVersion = 17;
     static constexpr int channelCount = 2;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
@@ -190,7 +201,11 @@ private:
         std::array<std::atomic<float>*, 3> freezeCreative {};
         std::array<std::atomic<float>*, 5> morph {};
         std::array<std::atomic<float>*, 4> morphExtra {};
+        std::atomic<float>* fxOrder = nullptr;
         std::atomic<float>* morphMode = nullptr;
+        std::array<std::atomic<float>*, transform::creative::spectralInfo.size()> spectral {};
+        std::array<std::atomic<float>*, transform::wavetable::info.size()> wavetable {};
+        std::array<std::atomic<float>*, transform::creative::talkInfo.size()> talk {};
         std::array<std::atomic<float>*, 6> vocoder {};
         std::array<std::atomic<float>*, 3> vocoderExtra {};
         std::array<std::atomic<float>*, 7> vocoderTone {};

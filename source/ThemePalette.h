@@ -16,7 +16,8 @@ enum Role : std::size_t { background, panel, inset, border, text, value, track, 
     comboBackground, browserBackground, gridBackground, gateBackground, gridLine,
     targetRow, targetKnob, learnOutline, learnArmed, learnBadge, learnBadgeBorder,
     information, effectAccent, mainPanelBackground, sequencerPanelBackground,
-    effectTop, effectBottom, sequencer1, sequencer2, sequencer3, count };
+    effectTop, effectBottom, sequencer1, sequencer2, sequencer3,
+    wavetableWave, wavetableFft, spectralInput, spectralOutput, grainForward, grainReverse, count };
 struct RoleInfo { const char* key; const char* title; std::uint32_t factory; };
 inline const std::array<RoleInfo, count> roles {{
     {"background", "Window background", 0xff1b2026},
@@ -59,7 +60,13 @@ inline const std::array<RoleInfo, count> roles {{
     {"effectBottom", "Right gradient bottom", juce::Colour(0xff0c4346).darker(0.25f).getARGB()},
     {"sequencer1", "Sequencer 1", 0xff65cbb9},
     {"sequencer2", "Sequencer 2", 0xff8d9de0},
-    {"sequencer3", "Sequencer 3", 0xffdb82af}
+    {"sequencer3", "Sequencer 3", 0xffdb82af},
+    {"wavetableWave", "Wavetable wave display", 0xffd2b84f},
+    {"wavetableFft", "Wavetable FFT display", 0xffd2b84f},
+    {"spectralInput", "Morph spectral input", juce::Colour(0xff8d949e).brighter(0.18f).getARGB()},
+    {"spectralOutput", "Morph spectral resynth", 0xffd2b84f},
+    {"grainForward", "Grain forward display", 0xffd2b84f},
+    {"grainReverse", "Grain reverse display", 0xffffad42}
 }};
 struct Palette
 {

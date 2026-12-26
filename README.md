@@ -19,7 +19,7 @@
 
 PITCH provides seven source-optimised and creative pitch modes (Chords, Vocal, Granular, Bass, Beats, Textures and Alternator), with independent formant shifting in Chords mode. HARMONY adds up to four parallel interval voices. FREQ provides stereo frequency shifting, modulation, tempo-synced filtered feedback and ring modulation.
 
-FREEZE captures audio for granular playback, pitched micro-loop synthesis and audio-driven shaker percussion. MORPH resynthesises monophonic input using pitch-tracked harmonics and a sub-octave layer. VOCODER transfers the spectral envelope of the input onto an internal MIDI synth, noise or external carrier.
+FREEZE captures audio for granular playback, pitched micro-loop synthesis and audio-driven shaker percussion. MORPH resynthesises monophonic input using pitch-tracked harmonics and wavetables, or selectively reconstructs polyphonic spectral components. VOCODER transfers the input envelope onto a MIDI synth, noise or external carrier, or creates moving vowel resonances in Talk Box mode.
 
 GRAIN continuously reconstructs incoming audio using a rolling granular buffer. DE-ESS reduces sibilance; CHANNEL provides a gate, adjustable compressor, low cut, simple tonal EQ and soft saturation.
 
@@ -67,14 +67,14 @@ Download `Transform.rar` using the Release badge, extract it and place the `Tran
 | FREQ | Frequency shifting and ring modulation | Inharmonic textures and feedback |
 | FREEZE | Granular capture, micro-loop and shaker | Sustained textures and percussion |
 | GRAIN | Continuous granular resynthesis | Moving, scattered textures |
-| MORPH | Pitch-tracked harmonic resynthesis | Synthetic monophonic layers |
-| VOCODER | Spectral-envelope transfer | Talking synths and noise textures |
+| MORPH | Harmonic, spectral and wavetable resynthesis | Synthetic layers, robotic vocals, textures and spectral movement |
+| VOCODER | Spectral-envelope transfer or vowel filtering | Talking synths, noise textures and talk-box articulation |
 | DE-ESS | Sibilance reduction | Vocal cleanup |
 | CHANNEL | Gate, compressor, EQ and saturation | Final tonal and dynamic shaping |
 
 ### Signal flow
 
-The following simplified diagram shows the documented serial order. Disabled modules bypass their processing; the dry path retains the reported fixed latency. TUNE detects pitch from the original input, and HARMONY uses parallel copies of the pre-PITCH signal.
+The following simplified diagram shows the factory processing order. Drag the FX tabs to change this order; the three linked tuning/pitch/harmony stages always stay together. Disabled modules bypass their processing; the dry path retains the reported fixed latency. TUNE detects pitch from the original input, and HARMONY uses parallel copies of the pre-PITCH signal.
 
 ```mermaid
 flowchart TD
@@ -90,7 +90,7 @@ The sequencer modulates eligible parameters independently of the audio chain. Th
 ### Interface
 
 - **Logo:** click to open or close the GUI Zoom menu and choose a GUI zoom from 75% to 300%, in 25% increments. The window can also be resized using its corner. Zoom is saved with each DAW plug-in instance, not with effect presets. Use **Set as Default** in the GUI Zoom menu to save the current zoom as the starting size for new instances in Settings.ini. Closing the editor preserves its instance zoom.
-- **Module tabs:** click TUNE, PITCH, FREQ, HARMONY, FREEZE, GRAIN, VOCODER, MORPH, DE-ESS or CHANNEL to edit that module. The aqua LED inside each tab independently enables or bypasses the module; multiple modules may be enabled at once. All start disabled. Power states are saved and host-automatable; selecting a tab does not change any power state.
+- **Module tabs:** click TUNE, PITCH, FREQ, HARMONY, FREEZE, GRAIN, VOCODER, MORPH, DE-ESS or CHANNEL to edit that module. The cyan LED inside each tab independently enables or bypasses the module; multiple modules may be enabled at once. All start disabled. Power states are saved and host-automatable; selecting a tab does not change any power state. Drag a button caption onto another FX slot to swap processing order, using the same floating preview and highlighted destination as Dynamis. TUNE, PITCH and HARMONY move as one linked group: their three buttons stay adjacent in that order. Dragging a cyan power LED does not reorder the chain. The factory order preserves the existing sound path; custom orders save with presets and DAW projects. Order changes fade briefly to latency-aligned input, switch, allow the delay histories to fill, and fade back without changing reported latency.
 
   Each plugin instance remembers its selected tab when the editor is closed and reopened; the tab is also stored in host state, independently of sound presets.
 
@@ -248,16 +248,62 @@ The displayed DENSITY dial targets the currently selected rate parameter. GRAIN 
 | SMEAR | 0–100%, default 0; detuned upper partials. |
 | MOD RATE | 0.05–20 Hz, default 1; timbre modulation rate. |
 | MOD DEPTH | 0–100%, default 0; timbre modulation depth. |
-| MODE | Additive, Reed (odd partials), Metallic (inharmonic). |
+| MODE | Additive, Reed (odd partials), Metallic (inharmonic), Spectral (selective FFT resynthesis), Wavetable (pitch-tracked vocal resynthesis). |
 | BLEND | 0–100%, default 0; local resynthesis mix. |
 
 Enable MORPH, play a single note and raise BLEND. Set master MIX to 100% for isolated auditioning. Unpitched input fades the synthetic output to silence; full BLEND removes the original audio after the enable fade.
 
 Allow approximately 65 ms for initial pitch detection. The result is an envelope-following synthetic texture, not natural vocal correction.
 
+#### Spectral mode
+
+Select **Spectral** using the fourth MODE radio. This engine reconstructs the incoming spectrum in short overlapping FFT frames, so it also works with chords, drums, noise and complex audio. The display shows input spectral levels in muted ink and the selected components in the active accent.
+
+| Control | Function |
+|---|---|
+| LO FREQ / HI FREQ | Set the admitted frequency range, 20 Hz–20 kHz. |
+| LO LVL / HI LVL | Select components by measured level, −100 to 0 dB. |
+| ATT / REL | Smooth each component's selection mask, 10 ms–10 s. |
+| DISSOLVE | Random removal probability, 0–100%. |
+| RATE / S | Free mask refresh rate (0.1–40 Hz), or straight/triplet tempo divisions with S lit. |
+| DEPTH | Random variation around the dissolve setting. |
+| STEREO | Introduce independent channel masks and phases. |
+| PHASE | Randomise component phase. |
+| LO PASS | Low-pass filter the reconstructed signal. |
+| MIX / GAIN | Local blend (0–100%) and wet gain (±24 dB). |
+
+Try a sustained chord with DISSOLVE and RATE raised, then restrict the frequency or level range or increase REL for flowing, fragmented textures. At DISSOLVE and PHASE zero the full-range setting approaches transparent reconstruction. The new stage adds a constant 2,048-sample latency to all modes, including bypass, so mode changes never change the host-reported delay. Dry and external carrier paths are compensated.
+
+#### Wavetable mode
+
+Choose **Wavetable**, enable MORPH and feed a single voice or other monophonic source into Transform. The engine analyses the input pitch and spectral partials, then reconstructs a phase-continuous harmonic sound. Put TUNE before MORPH for scale-corrected synthetic vocals; a different FX order follows the actual signal arriving at MORPH. Chords are better suited to Spectral mode.
+
+| Control | Function |
+|---|---|
+| WAVEFORM | Digital, Pulse, Saw, Sine, Square, Triangle or User. |
+| IMPORT | Import a single-cycle WAV (4–65,536 samples); resamples the louder of the first two channels into a 1,024-sample, DC-free cycle. |
+| MORPH | 0–100%; progress from the input vocal spectrum to the selected waveform. |
+| ROBOT | 0–100%; pull measured partial frequencies towards exact harmonic ratios. |
+| SHAPE | ±100%; darken or brighten harmonic amplitudes around the neutral centre. |
+| WARP | ±100%; redistribute harmonic phase to reshape the waveform. |
+| SMOOTH | 0–200 ms; smooth changes in the measured partials. |
+| FORMANT | ±12 st; shift the vocal spectral envelope in the reconstructed voice. Its influence decreases as MORPH approaches the pure selected waveform. |
+| NOISE | 0–100%; retain unpitched sounds and high-frequency consonants. |
+| FM / FM RATIO | 0–100% and 0.25–8×; modulate partial frequencies at an audio-rate multiple of the detected note. |
+| VIB RATE / S | 0.1–20 Hz or host-synced straight/triplet divisions when S is lit. |
+| VIB DPTH | 0–200 ct; generate new vibrato, independently of TUNE's vibrato preservation. |
+| SUB | 0–100%; add a sine an octave below the tracked pitch. |
+| GAIN / BLEND | ±12 dB wet gain and 0–100% local blend. |
+
+The upper graph shows actual recent synthetically generated audio and the lower graph shows the active harmonic amplitudes (up to 64 partials). It is quiet when audio is absent. Lower MORPH and ROBOT to retain the original voice; with shaping, formant, vibrato, FM and sub neutral, zero MORPH and ROBOT preserve the source. Raise both for a robotic synth texture. Set BLEND to 100% for the resynthesis alone or back it off for parallel processing.
+
+Import replaces the current patch's one embedded User waveform and selects User. Save the preset or DAW project to retain the wave itself and its name without the original WAV file. User falls back to Sine when no wave is embedded. Use a clean single-cycle file rather than a whole audio recording. Factory waveforms remain independent and the imported waveform is never a global preference. 
+
+The same constant MORPH stage delay remains in all modes and FX orders. Allow the pitch tracker time to acquire a note; polyphonic or unpitched material does not drive stable harmonic synthesis.
+
 ### VOCODER
 
-Enable its LED, raise BLEND (0–100%, default 0) and send speech or other audio to Transform’s main input (modulator). CARRIER uses amber radio LEDs to select Saw or Pulse (up to eight MIDI voices), Noise (no MIDI required) or Sidechain (route another track to the optional carrier bus). Use the stepped BANDS rotary to choose 8, 12, 16, 24, 32 or 48 (default 24).
+Enable its LED, raise BLEND (0–100%, default 0) and send speech or other audio to Transform’s main input (modulator). MODE uses amber radio LEDs to select Saw or Pulse (up to eight MIDI voices), Noise (no MIDI required) or Sidechain (route another track to the optional carrier bus). Use the stepped BANDS rotary to choose 8, 12, 16, 24, 32 or 48 (default 24).
 
 BANDWIDTH (50–200%, default 100) changes the analysis and carrier filter widths, with approximate overlap gain compensation. DETUNE (0–100 ct, default 0) spreads the internal Saw/Pulse carrier oscillators by half the selected interval on each side; it is inactive in Noise and Sidechain. UNVOICED (0–100%, default 65) preserves input consonants according to a high-to-full-band envelope detector and carrier activity.
 
@@ -270,6 +316,24 @@ Input peaks above unity are gently compressed for headroom, and stereo-linked we
 SUB is inactive in Noise and Sidechain. With Saw or Pulse, send MIDI notes to the effect while audio plays; with no notes, the complete wet output, including NOISE and UNVOICED, is silent after a short 35 ms note gate release aligned to the carrier latency. Noise carrier does not require MIDI. Saw and Pulse use bounded per-band carrier equalisation to improve speech-envelope transfer.
 
 With Sidechain, an unavailable bus falls back to dry, but a connected silent carrier produces silence at 100% wet.
+
+#### Talk Box mode
+
+Select **Talk Box** from the same MODE radio group. Unlike Vocoder, it articulates the incoming audio with four continuously morphing resonant filters; no MIDI or external carrier is required.
+
+| Control | Function |
+|---|---|
+| VOWEL | Continuous movement through 12 vowel positions. |
+| FORMANT | Move the resonances together, ±12 semitones. |
+| RES / WIDTH | Resonance strength and bandwidth. |
+| ENV DPTH / THR | Bipolar envelope vowel movement and trigger threshold. |
+| ATT / REL | Articulation envelope rise and fall, 1 ms–10 s. |
+| WAVE | Random, sample-and-hold, saw, sine, square or triangle modulation. |
+| RATE / S | LFO rate, or straight/triplet tempo divisions with S on. |
+| LFO DPTH | Bipolar vowel modulation amount. |
+| MIX | Local dry/wet balance. |
+
+Try a harmonically rich synth or guitar, sweep VOWEL, then raise ENV DEPTH or LFO DEPTH to create rhythmic speech-like motion. The settings for each mode remain independent when switching.
 
 ### DE-ESS
 
@@ -307,7 +371,7 @@ COMP applies automatic makeup gain scaled with the selected ratio. Gain Reductio
 
 DE-ESS uses a stereo-linked, adjustable-width band detector with optional body-relative threshold adaptation and complementary band subtraction or broadband gain control, with no additional FFT or latency. The Gain Reduction meter measures the internal attenuation, before downstream modules and master MIX; in Split-band mode it is not the reduction of the entire signal.
 
-Its removed-signal monitor is routed through subsequent enabled modules; bypass those modules for isolated auditioning. The documented serial order is DE-ESS → TUNE → PITCH → HARMONY → FREEZE → GRAIN → MORPH → VOCODER → FREQ → CHANNEL. TUNE analyses the original input. At full PITCH BLEND, correction and manual transposition share the selected lead engine.
+Its removed-signal monitor is routed through subsequent enabled modules; bypass those modules for isolated auditioning. The factory serial order is DE-ESS → TUNE → PITCH → HARMONY → FREEZE → GRAIN → MORPH → VOCODER → FREQ → CHANNEL. Drag the FX selector tabs to swap stages; the actual processing path follows the displayed order. TUNE analyses the original input. At full PITCH BLEND, correction and manual transposition share the selected lead engine.
 
 At partial BLEND, a parallel correction-only reference is used when correction is active, so BLEND never removes tuning. At zero BLEND only the correction reference is audible. Both paths use the same fixed delay; the unused FFT sleeps after its transition. FEEDBACK uses a separate instance of the selected pitch engine only when needed and reapplies the manual interval, not the input tuning correction.
 
@@ -331,13 +395,13 @@ Delay/tempo changes are smoothed but can create pitch sweeps. FREEZE captures th
 
 CPU increases with voice count, density and shorter grains. Grain size, pitch and direction apply to new grains; capture length selects the newest available region. Fully muted playback retains the snapshot and suspends grain reads. Upward resampling can alias; extreme automation and short captures may produce granular artifacts.
 
-MIDI is sample-position triggered, with C4 (MIDI note 60) as root and oldest-voice stealing beyond eight notes. Hold sustains while the host processes audio; some hosts may truncate the offline tail. MORPH reuses the YIN detector implementation on its own input after FREEZE, because upstream processing can change the pitch.
+MIDI is sample-position triggered, with C4 (MIDI note 60) as root and oldest-voice stealing beyond eight notes. Hold sustains while the host processes audio; some hosts may truncate the offline tail. MORPH reuses the YIN detector implementation on its own input at its current position, because upstream processing can change the pitch.
 
 It generates a phase-continuous harmonic oscillator and separate left/right amplitude envelopes, with a short wet fade and no FFT, allocation or additional reported latency. The detector takes approximately 65 ms of audio for its initial estimate, then updates about every 25 ms; this is tracking response, not an additional audio delay. Its range is approximately 35–1600 Hz.
 
 It tracks a single pitch from the louder stereo channel and shares oscillator phase between channels; it does not preserve stereo phase or individual pitches in polyphonic material. The disabled or zero-BLEND engine sleeps once its 20 ms wet fade completes.
 
-VOCODER uses logarithmically spaced resonant bandpass filters (8, 12, 16, 24, 32 or 48 bands), separate stereo modulator envelopes and carrier filters, with interpolated formant displacement. Both internal and external carriers are delayed to align with the existing spectral delay; there is no additional reported latency.
+VOCODER uses logarithmically spaced resonant bandpass filters (8, 12, 16, 24, 32 or 48 bands), separate stereo modulator envelopes and carrier filters, with interpolated formant displacement. Both internal and external carriers are delayed to align with the preceding lead and spectral-stage latency at the Vocoder’s current chain position.
 
 Sidechain supports mono or stereo input; a stereo carrier is averaged when the main signal is mono. The MIDI synth uses eight velocity-sensitive PolyBLEP oscillator voices with short attack/release and voice stealing. It does not support sustain pedal, pitch bend or MPE yet. The engine skips processing after a short fade when disabled or BLEND is zero.
 
@@ -376,9 +440,9 @@ Drag an eligible parameter label to a target slot to assign it. MIX, OUT and exi
 
 All nine FREQ knobs are targets, including MOD RATE, MOD DEPTH, PHASE and FB LP; The visible DELAY label targets free delay when SYNC is off and the note division when SYNC is on. All twelve FREEZE rotary controls are targets. All 22 underlying GRAIN parameters are also targets, including both density settings, sync and GLIDE.
 
-All nine MORPH, seventeen VOCODER, seven DE-ESS and twelve CHANNEL rotary controls are targets. All 138 original destinations retain their indices; the twelve additional bank-control targets and two Gate envelope targets bring the total to 152.
+All nine MORPH, seventeen VOCODER, seven DE-ESS and twelve CHANNEL rotary controls are targets. All 152 existing destinations retain their indices. Spectral and Talk Box add 30 independent destinations; Wavetable adds another 17 (including selector, sync and division), for 199 in total. Earlier target indices remain unchanged.
 
-SCALE, SIDEBAND, HARMONY MODE, FREQ SYNC/RELATIVE, MORPH MODE, FREEZE ALGORITHM/MODE/DIRECTION/VOICES, VOCODER CARRIER, and DE-ESS MODE/MONITOR are host-automatable choices rather than continuous sequencer targets. User sequences use the `.transformseq` extension; presets use `.transformpreset`.
+SCALE, SIDEBAND, HARMONY MODE, FREQ SYNC/RELATIVE, MORPH MODE, FREEZE ALGORITHM/MODE/DIRECTION/VOICES, VOCODER MODE, and DE-ESS MODE/MONITOR are host-automatable choices rather than continuous sequencer targets. User sequences use the `.transformseq` extension; presets use `.transformpreset`.
 
 ### MIDI Learn
 
@@ -437,7 +501,7 @@ The portable binary is written to `dist\Transform.vst3`. If the build fails, sen
 
 Open a fresh instance of Transform. Confirm that the ten tabs select their own editor and the LEDs can be switched independently, including while another tab is selected. Save and reload a preset to verify power state persistence.
 
-With OUT at 0 dB, the sequencer gate inactive and PITCH, TUNE AMOUNT all harmony LEVELs at zero and FREQ SHIFT, OFFSET and FEEDBACK at zero, FREEZE, MORPH and VOCODER BLEND at zero, changing module power or MIX should not change the sound after host latency compensation. Check OUT, Power, the preset browser, zoom, MIX lock and sequencer separately.
+With OUT at 0 dB, the sequencer gate inactive and PITCH, TUNE AMOUNT all harmony LEVELs at zero and FREQ SHIFT, OFFSET and FEEDBACK at zero, FREEZE, MORPH and VOCODER BLEND (or local MIX in the new modes) at zero, changing module power or MIX should not change the sound after host latency compensation. Check OUT, Power, the preset browser, zoom, MIX lock and sequencer separately.
 
 For TUNE, play isolated notes (for example A4 at 440 Hz and a slightly sharp or flat tone), confirm the display tracks pitch, and check that silence, the TUNE LED and master bypass clear the reading. Chords and mixed audio are not supported for reliable tuning. For correction, use a single sustained note, MIX 100%, TUNE on and AMOUNT 100%; compare AMOUNT 0% and 100% using an independent tuner after Transform.
 
