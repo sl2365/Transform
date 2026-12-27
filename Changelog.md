@@ -1,5 +1,18 @@
 # Transform Changelog
 
+## 1.54.2 — Build warning fix (2026-12-27)
+
+- Resolve MSVC C4458 in updateSendAppearance() by renaming the local properties reference to sliderProperties. No functional, DSP, parameter or GUI layout changes.
+- Restore the Transform parent folder in the update archive. Only changed files are supplied; README and Resources remain untouched.
+
+## 1.54.1 — Pinned FX sends and inactive-send dimming (2026-12-27)
+
+- Adapt Vortex v1.32.2's exact ordered five-slot pinning logic to Transform's twelve independent send levels. Each SENDS knob has an 8 px pin LED on its left. Click to append its live, linked rotary to the toolbar; click again to remove it and compact the remaining slots. A sixth pin is refused without displacing existing pins. Keep the original FX on/off states, send levels, logo, routing icon, preset controls and GUI dimensions intact.
+- Store the ordered pin layout in both named sound presets and individual host/project states; older/INIT states without it restore no pins. Retain stable FX IDs across reorders, existing automation, MIDI Learn, sequencer targets and schema 26. Toolbar and panel copies share the same parameter. Keep separate MIDI Learn hit regions for duplicate controls; randomising an FX does not randomise pinned sends.
+- Add the independent Send Pin LED theme role, factory #61D883 from Vortex. The shared theme engine persists it with all other colours and restores factory green for older themes missing the role.
+- Dim both representations of inactive FX sends using Vortex's exact editable bypass opacity (58%); suppress inactive sequencer animation without changing their manual values or pins. Re-enable restores full brightness automatically.
+- Standalone tests checked all 1,048,576 packed pin states, including 108,385 valid ordered layouts and their toggles against Vortex, and named/global theme colour persistence and legacy fallback using the existing theme test harness. Representative native-font glyph bounds fit all five-pin permutations without overlap. Audio processing source and parameter definitions are unchanged. Windows JUCE build and host GUI testing remain outstanding. README and Resources unchanged.
+
 ## 1.54.0 — Independent FX output sends (2026-12-27)
 
 - Add twelve independent named auxiliary stereo output buses alongside the existing main stereo output, disabled by default until activated in the host. The new routing icon immediately left of the preset selector opens a two-row SENDS panel; clicking it again or choosing an FX restores the effect panel. Knob order follows the FX selector order, while host bus identities remain fixed.

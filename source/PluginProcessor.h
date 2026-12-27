@@ -6,6 +6,7 @@
 #include "ThemePalette.h"
 #include "SharedThemeStore.h"
 #include "TransformModules.h"
+#include "FxSendPins.h"
 #include "TransformTune.h"
 #include <array>
 #include <cstdint>
@@ -105,6 +106,12 @@ public:
     juce::Result savePresetToFile(const juce::File&);
     juce::Result loadPresetFromFile(const juce::File&);
     juce::File getCurrentPresetFile() const;
+    static_assert(transform::sendPins::count == static_cast<int>(transform::modules::count));
+    transform::sendPins::Packed getSendPins() const noexcept
+    {
+        return sendPins.load(std::memory_order_relaxed);
+    }
+    void setSendPins(transform::sendPins::Packed packed, bool notifyHost=false);
     std::optional<float> getSavedParameterValue(
         const juce::String& parameterId) const;
     float getTuneFrequency() const noexcept
@@ -141,6 +148,7 @@ public:
 private:
     static templateTheme::SharedThemeStore& sharedTheme();
     std::atomic<int> editorModule { 0 };
+    std::atomic<transform::sendPins::Packed> sendPins { 0 };
     std::atomic<bool> bufferRhythmPage{false}, grainBufferTail{false};
     std::atomic<bool> waveAdvancedPage { false };
     std::atomic<int> editorZoomPercent { 100 };

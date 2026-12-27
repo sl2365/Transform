@@ -50,6 +50,7 @@ TransformAudioProcessor::TransformAudioProcessor()
         parameters.state.setProperty("waveform" + juce::String(bank + 1),
             static_cast<int>(transform::sequencer::Waveform::sine), nullptr);
     parameters.state.setProperty("speakText",transform::speak::defaultText,nullptr);
+    parameters.state.setProperty("fxSendPins",0,nullptr);
     restoreSpeakText(parameters.state);
     factoryParameterState = parameters.copyState();
     setSavedParameterState(parameters.copyState());
@@ -505,6 +506,14 @@ void TransformAudioProcessor::ensureInitPreset() const
     }
 }
 
+void TransformAudioProcessor::setSendPins(transform::sendPins::Packed packed, bool notifyHost)
+{
+    const auto valid=transform::sendPins::sanitise(packed);
+    const auto previous=sendPins.exchange(valid,std::memory_order_relaxed);
+    if(notifyHost && previous!=valid)
+        updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
 juce::Result TransformAudioProcessor::savePresetToFile(
     const juce::File& presetFile)
 {
@@ -526,6 +535,7 @@ juce::Result TransformAudioProcessor::savePresetToFile(
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.removeProperty("currentPresetPath", nullptr);
     stripInstanceProperties(state);
+    state.setProperty("fxSendPins",static_cast<int>(getSendPins()),nullptr);
     const auto xml = state.createXml();
     if (xml == nullptr)
         return juce::Result::fail("The plugin state could not be encoded.");
@@ -544,6 +554,14 @@ juce::Result TransformAudioProcessor::savePresetToFile(
 juce::Result TransformAudioProcessor::completeCompatibleState(juce::ValueTree& state, bool hostState)
 {
     using namespace transform::sequencer;
+    // Vortex-style ordered pins are retained separately from factory completion.
+    // Older presets and malformed pin properties safely restore no pins.
+    double pinValue=0.0;
+    transform::sendPins::Packed restoredPins=0;
+    if(dca::presetState::number(state.getProperty("fxSendPins",0),pinValue)
+        && pinValue>=0.0 && pinValue<static_cast<double>(1u << (4*transform::sendPins::limit))
+        && std::floor(pinValue)==pinValue)
+        restoredPins=transform::sendPins::sanitise(static_cast<transform::sendPins::Packed>(pinValue));
     auto module = state.getProperty("editorModule", 0);
     const bool advancedPage=static_cast<bool>(state.getProperty("waveAdvancedPage", false));
     const bool oldBufferPage=static_cast<bool>(state.getProperty("grainBufferPage", false));
@@ -707,6 +725,7 @@ juce::Result TransformAudioProcessor::completeCompatibleState(juce::ValueTree& s
             state.setProperty("bufferRhythmPage", incomingSchema>=20&&rhythmPage, nullptr);
         }
         state.setProperty("speakText",incomingSchema>=23?speakText:juce::String(transform::speak::defaultText),nullptr);
+        state.setProperty("fxSendPins",static_cast<int>(restoredPins),nullptr);
         if(waveData.toString().isNotEmpty())
         {
             state.setProperty("userWaveData",waveData,nullptr);
@@ -743,6 +762,7 @@ juce::Result TransformAudioProcessor::loadPresetFromFile(
             restored.removeChild(i, nullptr);
     stripInstanceProperties(restored);
     const juce::ScopedLock lock(midiStateLock);
+    setSendPins(static_cast<transform::sendPins::Packed>(static_cast<int>(restored.getProperty("fxSendPins",0))));
     setSavedParameterState(restored);
     restoreUserWave(restored);
     parameters.replaceState(restored);
@@ -2687,6 +2707,7 @@ void TransformAudioProcessor::getStateInformation(juce::MemoryBlock& destination
     const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
+    state.setProperty("fxSendPins",static_cast<int>(getSendPins()),nullptr);
     state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
     state.setProperty("editorModule", getEditorModule(), nullptr);
     state.setProperty("waveAdvancedPage", getWaveAdvancedPage(), nullptr);
@@ -2712,6 +2733,7 @@ void TransformAudioProcessor::setStateInformation(const void* data, int size)
     setWaveAdvancedPage(static_cast<bool>(state.getProperty("waveAdvancedPage", false)));
     setBufferRhythmPage(static_cast<bool>(state.getProperty("bufferRhythmPage", false)));
     stripInstanceProperties(state);
+    setSendPins(static_cast<transform::sendPins::Packed>(static_cast<int>(state.getProperty("fxSendPins",0))));
     setSavedParameterState(state);
     restoreUserWave(state);
     parameters.replaceState(state);

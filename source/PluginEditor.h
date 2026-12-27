@@ -279,6 +279,13 @@ private:
     BufferTargetButton speakTriggerButton;
     std::array<Dial*,transform::speak::count> speakDials{};
     std::array<Dial*,transform::modules::count> sendDials{};
+    std::array<Dial*,transform::sendPins::count> pinnedSendDials{};
+    std::array<dca::compactRadio::LedLabelToggle,transform::sendPins::count> sendPinButtons{};
+    transform::sendPins::Packed displayedSendPins=0;
+    void createSendPins();
+    void refreshSendPins();
+    void layoutSendPins();
+    void updateSendAppearance();
     std::array<dca::compactRadio::LedLabelToggle,2> speakInputButtons,speakModeButtons;
     std::array<std::unique_ptr<juce::ParameterAttachment>,2> speakModeAttachments;
     unsigned displayedSpeakRevision=0;

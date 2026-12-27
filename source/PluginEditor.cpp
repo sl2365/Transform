@@ -3501,7 +3501,9 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
     auto activeColour = ledOnly ? templateTheme::ink(*this, juce::Colour(0xffff9363)) : templateTheme::ink(*this, controlAccentColour);
     const auto configuredColour = button.getProperties()
         .getWithDefault("activeColour", juce::var()).toString();
-    if (configuredColour.isNotEmpty())
+    if (static_cast<bool>(button.getProperties().getWithDefault("sendPinLed",false)))
+        activeColour=templateTheme::colour(templateTheme::getPalette(*this),templateTheme::sendPinLed);
+    else if (configuredColour.isNotEmpty())
         activeColour = templateTheme::ink(*this, juce::Colour::fromString(configuredColour));
 
     if (shouldDrawButtonAsHighlighted)
@@ -3969,11 +3971,10 @@ public:
                 || !editor.processor.isMidiLearnTarget(id)) return;
             auto b = getLocalArea(&component, local).toFloat();
             if (b.isEmpty()) return;
-            for (auto& t : next)
-                // The header SEQ LED and panel ON LED share one parameter,
-                // but must have separate hit areas and outlines.
-                if (t.id == id)
-                { t.bounds = t.bounds.getUnion(b); t.circle = false; return; }
+            // A pinned knob and its panel original share the MIDI CC ID,
+            // not their hit area. Never union separated control rectangles.
+            for (const auto& t : next)
+                if (t.id == id && t.bounds == b && t.circle == circle) return;
             next.push_back({ id, b, circle, editor.processor.getMidiLearnCC(id), editor.processor.getArmedMidiLearn() == id });
         };
         const auto scan = [&](const auto& self, juce::Component& parent) -> void
@@ -5225,6 +5226,7 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,72,13);
         dial->slider.setDoubleClickReturnValue(true,0.0);
     }
+    createSendPins();
     selectModule(processor.getEditorModule());
 
     const auto trackLockedMix = [this](Dial& dial)
@@ -5763,6 +5765,7 @@ void TransformAudioProcessorEditor::randomiseSelectedModule()
     {
         auto& dial = *entry;
         if (&dial == mixDial || &dial == outputDial || &dial == themeDial
+            || std::find(pinnedSendDials.begin(),pinnedSendDials.end(),&dial)!=pinnedSendDials.end()
             || &dial == browserMixDial || !dial.slider.isVisible()
             || !dial.slider.isEnabled() || dial.parameterId.isEmpty())
             continue;
@@ -6069,6 +6072,132 @@ void TransformAudioProcessorEditor::updateGrainVisibility()
     grainCaptureButton.setEnabled(enabled&&processor.parameters.getRawParameterValue("bypass")->load()<.5f);
 }
 
+// Vortex v1.32.2 ordered five-slot pins, adapted to stable Transform FX IDs.
+void TransformAudioProcessorEditor::createSendPins()
+{
+    for(int index=0;index<transform::sendPins::count;++index)
+    {
+        const auto i=static_cast<std::size_t>(index);
+        auto* original=sendDials[i];
+        // Wide enough for 100.0%; the LED hit target is outside its slider.
+        original->slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,48,13);
+        auto* copy=addDial(original->parameterId.toRawUTF8(),
+            transform::modules::selectorName(static_cast<transform::modules::Id>(i)),
+            original->help.toRawUTF8());
+        pinnedSendDials[i]=copy;
+        copy->label.setName(original->label.getName());
+        copy->slider.setName(original->slider.getName());
+        copy->label.setTooltip(original->label.getTooltip());
+        copy->slider.setTooltip(original->slider.getTooltip());
+        copy->label.getProperties().set("centredNativeHeading",true);
+        copy->label.nativeMarkerGap=2.0f;
+        copy->slider.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
+        copy->slider.setDoubleClickReturnValue(true,0.0);
+        copy->label.setVisible(false);
+        copy->slider.setVisible(false);
+
+        auto& led=sendPinButtons[i];
+        led.setName(original->slider.getName()+" PIN");
+        led.setButtonText({});
+        led.setClickingTogglesState(false);
+        led.getProperties().set("statusLedOnly",true);
+        led.getProperties().set("sendPinLed",true);
+        led.setTooltip("Pin this send to the toolbar, or remove it. Up to five pins are saved with each preset.");
+        led.onClick=[this,index]
+        {
+            const auto before=processor.getSendPins();
+            const auto after=transform::sendPins::toggle(before,index);
+            if(before==after)
+            {
+                information.setText("FX SENDS | Five sends already pinned. Unpin one before adding another.",
+                    juce::dontSendNotification);
+                return;
+            }
+            processor.setSendPins(after,true);
+            refreshSendPins();
+            const auto layout=transform::sendPins::decode(after);
+            const bool pinned=std::find(layout.begin(),layout.end(),index)!=layout.end();
+            information.setText(sendDials[static_cast<std::size_t>(index)]->slider.getName()
+                +(pinned?" | Pinned to toolbar.":" | Removed from toolbar."),juce::dontSendNotification);
+        };
+        content.addChildComponent(led);
+    }
+}
+
+void TransformAudioProcessorEditor::layoutSendPins()
+{
+    const auto layout=transform::sendPins::decode(displayedSendPins);
+    for(int slot=0;slot<transform::sendPins::limit;++slot)
+    {
+        const auto index=layout[static_cast<std::size_t>(slot)];
+        if(index<0) break;
+        auto* dial=pinnedSendDials[static_cast<std::size_t>(index)];
+        // Vortex's 40 x 34 rotary and 12 px header; five cells fit
+        // between Transform's original logo and FX SENDS icon.
+        const int centre=337+58*slot;
+        const auto font=dial->label.getFont();
+        const float captionWidth=juce::GlyphArrangement::getStringWidth(font,dial->label.getText().trim());
+        const float markerWidth=juce::GlyphArrangement::getStringWidth(font,"::");
+        // Measure the native heading, with the drag marker outside its centred
+        // caption. Keep the original font and fit the available header strip.
+        const int left=juce::jmax(302,static_cast<int>(std::floor(
+            static_cast<float>(centre)-captionWidth*0.5f-markerWidth-dial->label.nativeMarkerGap-1.0f)));
+        const int right=juce::jmin(595,static_cast<int>(std::ceil(
+            static_cast<float>(centre)+captionWidth*0.5f+1.0f)));
+        dial->label.nativeCaptionCentreX=static_cast<float>(centre-left);
+        dial->label.setBounds(left,2,right-left,12);
+        dial->slider.setBounds(centre-20,15,40,34);
+    }
+}
+
+void TransformAudioProcessorEditor::refreshSendPins()
+{
+    displayedSendPins=processor.getSendPins();
+    const auto layout=transform::sendPins::decode(displayedSendPins);
+    for(int index=0;index<transform::sendPins::count;++index)
+    {
+        const auto i=static_cast<std::size_t>(index);
+        const bool pinned=std::find(layout.begin(),layout.end(),index)!=layout.end();
+        if(auto* copy=pinnedSendDials[i])
+        {
+            copy->label.setVisible(pinned);
+            copy->slider.setVisible(pinned);
+        }
+        sendPinButtons[i].setToggleState(pinned,juce::dontSendNotification);
+        sendPinButtons[i].setVisible(!presetBrowserOpen && sendsOpen);
+    }
+    layoutSendPins();
+    if(midiLearnOverlay!=nullptr && midiLearnOverlay->isVisible()) midiLearnOverlay->refresh();
+}
+
+void TransformAudioProcessorEditor::updateSendAppearance()
+{
+    // Exact Vortex editable bypass dimming, in both representations.
+    // Keep pin LEDs independent of the module's enable state.
+    constexpr float bypassAlpha=0.58f;
+    for(std::size_t i=0;i<sendDials.size();++i)
+    {
+        const auto* raw=processor.parameters.getRawParameterValue(transform::modules::info[i].parameterId);
+        const bool enabled=raw!=nullptr && raw->load()>=0.5f;
+        for(auto* dial:{sendDials[i],pinnedSendDials[i]})
+        {
+            if(!dial) continue;
+            auto& sliderProperties=dial->slider.getProperties();
+            if(sliderProperties.contains("effectBypassed")
+                && static_cast<bool>(sliderProperties.getWithDefault("effectBypassed",false))==!enabled)
+                continue;
+            dial->slider.setAlpha(enabled?1.0f:bypassAlpha);
+            dial->label.setAlpha(enabled?1.0f:bypassAlpha);
+            sliderProperties.set("effectBypassed",!enabled);
+            if(!enabled)
+            {
+                sliderProperties.remove("animatedNormalised");
+                dial->slider.repaint();
+            }
+        }
+    }
+}
+
 void TransformAudioProcessorEditor::updateModuleEditorVisibility()
 {
     for(auto* dial:sendDials) if(dial)
@@ -6201,6 +6330,7 @@ void TransformAudioProcessorEditor::updateModuleEditorVisibility()
             dial->label.setVisible(fxPanelVisible() && isPitch);
             dial->slider.setVisible(fxPanelVisible() && isPitch);
         }
+    refreshSendPins();
 }
 
 void TransformAudioProcessorEditor::updateTunerDisplay()
@@ -6258,7 +6388,9 @@ void TransformAudioProcessorEditor::layoutFxSelectors()
             const int x=22+135*static_cast<int>(slot%6);
             const int y=slot<6?103:169;
             dial->label.setBounds(x,y,135,14);
-            dial->slider.setBounds(x,y+14,135,44);
+            const int centre=x+67;
+            dial->slider.setBounds(centre-24,y+14,48,44);
+            sendPinButtons[id].setBounds(centre-35,y+22,14,14);
         }
     }
     // The connectors are noninteractive children of the scaled content;
@@ -6415,6 +6547,7 @@ void TransformAudioProcessorEditor::updateCreativeVisibility()
 }
 void TransformAudioProcessorEditor::updateModuleStatus()
 {
+    updateSendAppearance();
     updateCreativeVisibility();
     speakTriggerButton.setEnabled(modulePower[transform::modules::index(transform::modules::Id::speak)].getToggleState()
         &&processor.parameters.getRawParameterValue("bypass")->load()<.5f);
@@ -6545,6 +6678,8 @@ void TransformAudioProcessorEditor::updatePresetBrowserVisibility()
     if(presetBrowserOpen) cancelFxOrderDrag();
     for (const auto& dial : dials)
     {
+        if(std::find(pinnedSendDials.begin(),pinnedSendDials.end(),dial.get())!=pinnedSendDials.end())
+            continue; // Toolbar pins are independent of page/browser visibility.
         const bool visible = dial.get() == themeDial
             ? ! presetBrowserOpen
             : (dial.get() == browserMixDial
@@ -6696,7 +6831,8 @@ void TransformAudioProcessorEditor::updateAnimatedParameterDisplays()
         if (!dial->slider.isVisible()) continue;
         const auto parameterId = dial->label.parameterIdProvider != nullptr
             ? dial->label.parameterIdProvider() : juce::String();
-        const auto value = animate && parameterId.isNotEmpty()
+        const bool effectBypassed=static_cast<bool>(dial->slider.getProperties().getWithDefault("effectBypassed",false));
+        const auto value = animate && !effectBypassed && parameterId.isNotEmpty()
             ? processor.getSequencerAnimatedNormalised(parameterId)
             : std::nullopt;
         auto& sliderProperties = dial->slider.getProperties();
@@ -7504,6 +7640,8 @@ void TransformAudioProcessorEditor::loadPresetFile(const juce::File& file)
         lockedMixValue = mixToPreserve;
     }
 
+    refreshSendPins();
+    updateSendAppearance();
     currentPresetFile = file;
     selectedPresetFolder = file.getParentDirectory();
     if (presetBrowserOpen)
@@ -8229,6 +8367,7 @@ void TransformAudioProcessorEditor::resized()
         browserMixDial != nullptr ? &browserMixDial->label : nullptr,
         browserMixDial != nullptr ? &browserMixDial->slider : nullptr);
     sendsButton.setBounds(currentPresetLabel.getX()-32,currentPresetLabel.getY(),26,26);
+    layoutSendPins();
     mixLockButton.setBounds(891, 66, 14, 14);
 
     presetFolderLabel.setBounds(28, 66, 252, 14);
@@ -8624,6 +8763,7 @@ void TransformAudioProcessorEditor::timerCallback()
         }
     }
     if (componentThemeEditor != nullptr) componentThemeEditor->setExternalDialogActive(presetChooserActive || waveChooserActive || presetOverwriteWindow != nullptr || presetDeleteWindow != nullptr || presetFolderNameWindow != nullptr || (sequencerPanel != nullptr && sequencerPanel->isSequenceChooserActive()));
+    if(displayedSendPins!=processor.getSendPins()) refreshSendPins();
     if (midiLearnOverlay != nullptr && midiLearnOverlay->isVisible()) midiLearnOverlay->refresh();
     if (deEssMeter.isVisible()) deEssMeter.setReduction(processor.getDeEssReductionDb());
     if (channelMeter.isVisible()) channelMeter.setReduction(processor.getChannelReductionDb());
