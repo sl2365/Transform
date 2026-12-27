@@ -137,8 +137,9 @@ public:
     {
         for (auto& v : voices) v.targetGain = 0.0f;
     }
-    void process(float inputL, float inputR, float& leadL, float& leadR, pitch::AnalysisCache* cache = nullptr) noexcept
+    void process(float inputL, float inputR, float& leadL, float& leadR, pitch::AnalysisCache* cache = nullptr, std::array<float,2>* send=nullptr) noexcept
     {
+        if(send) *send={};
         for (auto& v : voices)
         {
             if (!v.active) continue;
@@ -177,13 +178,18 @@ public:
             if (stereo)
             {
                 // Balance law: unity on both channels at centre; no boost at extremes.
-                leadL += l * v.gain * (1.0f - std::max(0.0f, v.pan));
-                leadR += r * v.gain * (1.0f + std::min(0.0f, v.pan));
+                const float addedL=l * v.gain * (1.0f - std::max(0.0f, v.pan));
+                const float addedR=r * v.gain * (1.0f + std::min(0.0f, v.pan));
+                leadL += addedL;
+                leadR += addedR;
+                if(send) { (*send)[0]+=addedL; (*send)[1]+=addedR; }
             }
             else
             {
-                leadL += l * v.gain;
+                const float added=l * v.gain;
+                leadL += added;
                 leadR = leadL;
+                if(send) { (*send)[0]+=added; (*send)[1]=(*send)[0]; }
             }
         }
     }

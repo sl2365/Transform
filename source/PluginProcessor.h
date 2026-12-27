@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "TransformSequencer.h"
+#include "BufferSequencerTargets.h"
 #include "ThemePalette.h"
 #include "SharedThemeStore.h"
 #include "TransformModules.h"
@@ -9,10 +10,19 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <limits>
 
 class TransformAudioProcessor final : public juce::AudioProcessor, private juce::Timer
 {
 public:
+    void requestGrainCapture() noexcept { moduleChain.requestGrainCapture(); }
+    void requestSpeak() noexcept { moduleChain.requestSpeak(); }
+    void setSpeakText(const juce::String&);
+    juce::String getSpeakText() const;
+    unsigned getSpeakTextRevision() const noexcept { return speakTextRevision.load(std::memory_order_acquire); }
+    bool speakPlaying() const noexcept { return moduleChain.speakPlaying(); }
+    void requestGrainBufferGraph() noexcept { moduleChain.requestGrainBufferGraph(); }
+    bool readGrainBufferGraph(transform::grain::BufferFrame& result) const noexcept { return moduleChain.readGrainBufferGraph(result); }
     void requestGrainActivity() noexcept { moduleChain.requestGrainActivity(); }
     bool readGrainActivity(transform::grain::Activity& result) const noexcept { return moduleChain.readGrainActivity(result); }
     void requestSpectrum() noexcept { moduleChain.requestSpectrum(); }
@@ -28,6 +38,7 @@ public:
     void releaseResources() override;
     using juce::AudioProcessor::processBlock;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void clearSendOutputs(juce::AudioBuffer<float>&);
     using juce::AudioProcessor::processBlockBypassed;
     void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     bool isBusesLayoutSupported(const BusesLayout&) const override;
@@ -41,10 +52,12 @@ public:
     // Internal power is an ordinary automatable parameter, not the VST3
     // host bypass flag. JUCE supplies the separate native bypass parameter.
     // Keep CC capture in both audio callbacks, including host bypass.
-    double getTailLengthSeconds() const override { return std::max({ 15.0, static_cast<double>(freqTailSeconds.load(std::memory_order_relaxed)), 2.0 * moduleChain.latency() / currentSampleRate }); }
+    double getTailLengthSeconds() const override { return std::max({ grainBufferTail.load(std::memory_order_relaxed)?std::numeric_limits<double>::infinity():15.0, static_cast<double>(freqTailSeconds.load(std::memory_order_relaxed)), static_cast<double>(moduleChain.speakTailSeconds()), 2.0 * moduleChain.latency() / currentSampleRate }); }
     int getEditorModule() const noexcept { return editorModule.load(std::memory_order_relaxed); }
     void setEditorModule(int index) noexcept
     { editorModule.store(juce::jlimit(0, static_cast<int>(transform::modules::count) - 1, index), std::memory_order_relaxed); }
+    bool getBufferRhythmPage() const noexcept { return bufferRhythmPage.load(std::memory_order_relaxed); }
+    void setBufferRhythmPage(bool shown) noexcept { bufferRhythmPage.store(shown,std::memory_order_relaxed); }
     bool getWaveAdvancedPage() const noexcept { return waveAdvancedPage.load(std::memory_order_relaxed); }
     void setWaveAdvancedPage(bool advanced) noexcept { waveAdvancedPage.store(advanced,std::memory_order_relaxed); }
     int getNumPrograms() override { return 1; }
@@ -128,11 +141,14 @@ public:
 private:
     static templateTheme::SharedThemeStore& sharedTheme();
     std::atomic<int> editorModule { 0 };
+    std::atomic<bool> bufferRhythmPage{false}, grainBufferTail{false};
     std::atomic<bool> waveAdvancedPage { false };
     std::atomic<int> editorZoomPercent { 100 };
     void ensureInitPreset() const;
     static bool decodeUserWave(const juce::ValueTree&, transform::wavetable::Cycle&);
     void restoreUserWave(const juce::ValueTree&);
+    void restoreSpeakText(const juce::ValueTree&);
+    std::atomic<unsigned> speakTextRevision{0};
     void initialiseInterfaceState();
     void stripInstanceProperties(juce::ValueTree&);
     void dispatchMidiValue(const juce::String&, int);
@@ -166,7 +182,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 17;
+    static constexpr int stateSchemaVersion = 26;
     static constexpr int channelCount = 2;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
@@ -191,6 +207,11 @@ private:
         std::array<std::atomic<float>*, transform::harmony::voiceCount> harmonyPower {};
         std::atomic<float>* harmonyMode = nullptr;
         std::array<std::atomic<float>*, transform::grain::info.size()> grain {};
+        std::array<std::atomic<float>*, transform::buffer::info.size()> bufferTexture {};
+        std::array<std::atomic<float>*, transform::speak::count> speak {};
+        std::array<std::atomic<float>*, transform::modules::count> sends {};
+        std::atomic<float>* speakPhonetic=nullptr;
+        std::atomic<float>* speakSing=nullptr;
         std::array<std::atomic<float>*, 4> freeze {};
         std::array<std::atomic<float>*, 4> freezeExtra {};
         std::atomic<float>* freezeMode = nullptr;
@@ -279,6 +300,7 @@ private:
     std::atomic<std::uint32_t> sequencerDisplaySteps { 0 };
     std::array<transform::sequencer::ModulationFrame, transform::sequencer::bankCount> previousFrames {};
     transform::sequencer::GateRouteEnvelopes sequencerGateEnvelopes;
+    transform::bufferSequence::CaptureEdge bufferCaptureEdge, speakTriggerEdge;
     std::array<juce::RangedAudioParameter*, transform::sequencer::targets.size()>
         sequencerTargetParameters {};
     mutable std::array<std::atomic<float>, transform::sequencer::targets.size()>

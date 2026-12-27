@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Transform VERSION 1.50.11 LANGUAGES C CXX)
+project(Transform VERSION 1.54.0 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
@@ -41,8 +41,8 @@ juce_add_binary_data(TransformResources SOURCES ${TRANSFORM_RESOURCE_FILES})
 
 juce_generate_juce_header(Transform)
 target_sources(Transform PRIVATE
-    PluginProcessor.cpp PluginProcessor.h ThemePalette.h ComponentThemeEditor.h TransformModules.h TransformTune.h TransformPitch.h TransformPitchRouting.h TransformTimePitch.h TransformHarmony.h TransformFreq.h TransformFreeze.h TransformFreezeCreative.h TransformGrain.h TransformMorph.h TransformWavetable.h TransformVocoder.h TransformCreativeModes.h TransformDeEss.h TransformChannel.h
-    PluginEditor.cpp PluginEditor.h MidiLearnIcon.h CompactRadioStyle.h InterfaceStateLogic.h SharedHeaderLayout.h SortedChoiceAttachment.h
+    PluginProcessor.cpp PluginProcessor.h ThemePalette.h ComponentThemeEditor.h TransformModules.h TransformTune.h TransformPitch.h TransformPitchRouting.h TransformTimePitch.h TransformHarmony.h TransformFreq.h TransformFreeze.h TransformFreezeCreative.h TransformGrain.h TransformBuffer.h TransformMorph.h TransformWavetable.h TransformVocoder.h TransformCreativeModes.h TransformDeEss.h TransformChannel.h TransformSpeak.h TransformSends.h
+    PluginEditor.cpp PluginEditor.h BufferPanelLayout.h CentreDetent.h CentreDetentedSlider.h MidiLearnIcon.h CompactRadioStyle.h InterfaceStateLogic.h SharedHeaderLayout.h SortedChoiceAttachment.h
     TransformSequencer.h ThemeBackdrop.h SharedThemeStore.h PresetStateCompatibility.h SequencerTargetOwnership.h)
 target_compile_features(Transform PRIVATE cxx_std_17)
 target_compile_definitions(Transform PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)

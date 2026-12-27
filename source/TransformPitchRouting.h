@@ -32,6 +32,7 @@ public:
         feedback = targetFeedback = echoMix = 0.0f;
         previousL = previousR = 0.0f;
         warmup = 0;
+        referenceSend=false; referenceSendWarmup=0;
         selectedAlgorithm = 0;
     }
     void setControls(bool enabled, float semitones, float fine, float resonance,
@@ -53,11 +54,23 @@ public:
         wet.setCorrection(needWet ? correction : 0.0f, speed);
         reference.setCorrection(needReference ? correction : 0.0f, speed);
     }
-    void process(float& l, float& r, float& dryL, float& dryR, AnalysisCache* cache = nullptr) noexcept
+    void setReferenceSend(bool requested) noexcept
+    {
+        if(referenceSend==requested) return;
+        if(requested && !needReference) referenceSendWarmup=latency();
+        if(!requested) referenceSendWarmup=0;
+        referenceSend=requested;
+        updateBranches();
+    }
+    bool referenceSendReady() const noexcept { return referenceSend && referenceSendWarmup<=0; }
+    void process(float& l, float& r, float& dryL, float& dryR, AnalysisCache* cache = nullptr,
+                 std::array<float,2>* correctedReference=nullptr) noexcept
     {
         float baseL = l, baseR = r, unusedL = 0.0f, unusedR = 0.0f;
         // Keep the neutral delay histories warm even at the endpoints.
         reference.process(baseL, baseR, unusedL, unusedR, cache);
+        if(correctedReference) *correctedReference={baseL,baseR};
+        if(referenceSendWarmup>0) --referenceSendWarmup;
         wet.process(l, r, dryL, dryR, cache);
         if (echoActive)
         {
@@ -94,6 +107,8 @@ private:
     float mix = 1.0f, targetMix = 1.0f, step = 0.001f;
     float feedback = 0.0f, targetFeedback = 0.0f, echoMix = 0.0f, previousL = 0.0f, previousR = 0.0f;
     int warmup = 0, selectedAlgorithm = 0;
+    bool referenceSend=false;
+    int referenceSendWarmup=0;
     static float bounded(float x, float hi) noexcept { return std::clamp(std::isfinite(x) ? x : 0.0f, 0.0f, hi); }
     static float safe(float x) noexcept { return std::clamp(std::isfinite(x) ? x : 0.0f, -2.0f, 2.0f); }
     static float approach(float x, float target, float amount) noexcept
@@ -101,7 +116,7 @@ private:
     void updateBranches() noexcept
     {
         const bool nextWet = mix > 0.0f || targetMix > 0.0f;
-        const bool nextReference = mix < 1.0f || targetMix < 1.0f;
+        const bool nextReference = mix < 1.0f || targetMix < 1.0f || referenceSend;
         // Do not fade towards a newly enabled spectral path before its OLA
         // has filled. The other branch stays audible during this interval.
         if (mix != targetMix && ((!needWet && nextWet) || (!needReference && nextReference)))

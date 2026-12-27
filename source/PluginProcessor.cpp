@@ -26,7 +26,19 @@ TransformAudioProcessor::TransformAudioProcessor()
     : AudioProcessor(BusesProperties()
           .withInput("Input", juce::AudioChannelSet::stereo(), true)
           .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
-          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+          .withOutput("Output", juce::AudioChannelSet::stereo(), true)
+          .withOutput("Speak Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("De-Ess Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("Tune Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("Pitch Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("Harmony Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("Freeze Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("Grain Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("Buffer Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("Morph Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("Vocoder Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("Freq Send", juce::AudioChannelSet::stereo(), false)
+          .withOutput("Channel Send", juce::AudioChannelSet::stereo(), false)),
       parameters(*this, nullptr, "TransformParameters", createParameterLayout())
 {
     bindParameterPointers();
@@ -37,6 +49,8 @@ TransformAudioProcessor::TransformAudioProcessor()
     for (int bank = 0; bank < transform::sequencer::bankCount; ++bank)
         parameters.state.setProperty("waveform" + juce::String(bank + 1),
             static_cast<int>(transform::sequencer::Waveform::sine), nullptr);
+    parameters.state.setProperty("speakText",transform::speak::defaultText,nullptr);
+    restoreSpeakText(parameters.state);
     factoryParameterState = parameters.copyState();
     setSavedParameterState(parameters.copyState());
     getSettingsDirectory().createDirectory();
@@ -93,6 +107,8 @@ void TransformAudioProcessor::stripInstanceProperties(juce::ValueTree& state)
     state.removeProperty("editorZoomPercent", nullptr);
     state.removeProperty("editorModule", nullptr);
     state.removeProperty("waveAdvancedPage", nullptr);
+    state.removeProperty("grainBufferPage", nullptr); // legacy host UI property
+    state.removeProperty("bufferRhythmPage", nullptr);
 
 }
 
@@ -528,8 +544,13 @@ juce::Result TransformAudioProcessor::savePresetToFile(
 juce::Result TransformAudioProcessor::completeCompatibleState(juce::ValueTree& state, bool hostState)
 {
     using namespace transform::sequencer;
-    const auto module = state.getProperty("editorModule", 0);
+    auto module = state.getProperty("editorModule", 0);
     const bool advancedPage=static_cast<bool>(state.getProperty("waveAdvancedPage", false));
+    const bool oldBufferPage=static_cast<bool>(state.getProperty("grainBufferPage", false));
+    const bool rhythmPage=static_cast<bool>(state.getProperty("bufferRhythmPage", false));
+    const auto speakText=state.getProperty("speakText",transform::speak::defaultText).toString();
+    if(speakText.length()>transform::speak::maxTextLength)
+        return juce::Result::fail("Speech text exceeds the 512-character limit.");
     const auto waveData=state.getProperty("userWaveData");
     const auto waveName=state.getProperty("userWaveName");
     if (state.hasProperty("userWaveData"))
@@ -557,11 +578,79 @@ juce::Result TransformAudioProcessor::completeCompatibleState(juce::ValueTree& s
         }
         state=migrated;
     }
+    // Schema 18 encoded Off and the musical length in a single choice.
+    // Separate them without losing the original free length or enabled division.
+    if(incomingSchema==18)
+    {
+        auto migrated=state.createCopy();
+        bool foundLengthGrid=false;
+        bool syncedLength=false;
+        for(int i=0;i<migrated.getNumChildren();++i)
+        {
+            auto field=migrated.getChild(i);
+            if(!field.hasType("PARAM")||field.getProperty("id").toString()!="grainLengthGrid")continue;
+            double value=0;
+            if(foundLengthGrid||!dca::presetState::number(field.getProperty("value"),value)
+                ||value<0||value>transform::grain::clockLast||std::floor(value)!=value)
+                return juce::Result::fail("Invalid schema 18 grain length division.");
+            foundLengthGrid=true;
+            syncedLength=value>0;
+            field.setProperty("value",syncedLength?value:static_cast<double>(transform::grain::defaultLengthDivision),nullptr);
+        }
+        if(foundLengthGrid)
+        {
+            juce::ValueTree syncField("PARAM");
+            syncField.setProperty("id","grainLengthSync",nullptr);
+            syncField.setProperty("value",syncedLength?1:0,nullptr);
+            migrated.appendChild(syncField,nullptr);
+        }
+        state=migrated;
+    }
+    // Schema 23's removed local Speech Mix must never become Robot.
+    // Retain the existing Speak Trigger and every unrelated assignment.
+    if(incomingSchema==23)
+    {
+        auto migrated=state.createCopy();
+        for(int i=0;i<migrated.getNumChildren();++i)
+        {
+            auto field=migrated.getChild(i);
+            if(!field.hasType("PARAM")||!isTargetAssignmentId(field.getProperty("id").toString()))continue;
+            double value=0;
+            if(!dca::presetState::number(field.getProperty("value"),value)||value<0
+                ||value>245||std::floor(value)!=value)
+                return juce::Result::fail("Invalid schema 23 sequencer target.");
+            field.setProperty("value",migrateSchema23TargetChoice(static_cast<int>(value)),nullptr);
+        }
+        state=migrated;
+    }
+    if(incomingSchema>=20&&incomingSchema<23)
+    {
+        // With SPEAK as the first member of the new factory permutation, the
+        // first 9! ranks decode exactly as the previous nine-stage ranks.
+        for(int i=0;i<state.getNumChildren();++i)
+        {
+            const auto field=state.getChild(i);
+            if(!field.hasType("PARAM")||field.getProperty("id").toString()!="fxOrder")continue;
+            double order=0;
+            if(!dca::presetState::number(field.getProperty("value"),order)||order<0
+                ||order>=transform::modules::nineStageFxOrderCount||std::floor(order)!=order)
+                return juce::Result::fail("Invalid previous FX order.");
+        }
+    }
     const auto result = dca::presetState::complete(state, factoryParameterState, parameters,
         stateSchemaVersion, bankCount, targetSlotCount, static_cast<int>(Waveform::sine),
         [](int schema)
         {
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 25) return 247;
+            if (schema == 24) return 246;
+            if (schema == 23) return 245; // old MIX cleared above
+            if (schema == 22) return 235;
+            if (schema == 21) return 233;
+            if (schema == 20) return 233; // obsolete playback mode is ignored by ID
+            if (schema == 19) return 229;
+            if (schema == 18) return 226;
+            if (schema == 17) return 214;
             if (schema == 16) return 214; // already migrated above
             if (schema == 15) return 208;
             if (schema == 14) return 204;
@@ -574,11 +663,50 @@ juce::Result TransformAudioProcessor::completeCompatibleState(juce::ValueTree& s
         isTargetAssignmentId, targetParameterId, juce::Identifier("editorZoomPercent"), hostState);
     if (result.wasOk())
     {
+        if(incomingSchema<20)
+        {
+            // Old BUFFER could sound only when both GRAIN and BUF were on.
+            // Preserve which effect was active; never enable an additional
+            // serial stage accidentally when an old preset/project is loaded.
+            const auto findField=[&state](const char* id)
+            {
+                for(int i=0;i<state.getNumChildren();++i)
+                {
+                    auto field=state.getChild(i);
+                    if(field.hasType("PARAM")&&field.getProperty("id").toString()==id)return field;
+                }
+                return juce::ValueTree{};
+            };
+            auto orderField=findField("fxOrder");
+            double oldOrder=0;
+            if(!orderField.isValid()||!dca::presetState::number(orderField.getProperty("value"),oldOrder)
+                ||oldOrder<0||oldOrder>=transform::modules::legacyFxOrderCount||std::floor(oldOrder)!=oldOrder)
+                return juce::Result::fail("Invalid legacy FX order.");
+            orderField.setProperty("value",transform::modules::migrateLegacyFxOrder(static_cast<int>(oldOrder)),nullptr);
+            auto grainField=findField("grainEnabled");
+            auto bufferField=findField("grainBufferOn");
+            const bool buffered=static_cast<double>(grainField.getProperty("value"))>=.5
+                &&static_cast<double>(bufferField.getProperty("value"))>=.5;
+            bufferField.setProperty("value",buffered?1:0,nullptr);
+            if(buffered)
+            {
+                grainField.setProperty("value",0,nullptr);
+                const std::array<std::pair<const char*,const char*>,4> mappings{{
+                    {"grainPitch","bufferPitch"},{"grainMix","bufferMix"},
+                    {"grainSize","bufferGrainSize"},{"grainDensity","bufferGrainDensity"}}};
+                for(const auto& mapping:mappings)
+                    findField(mapping.second).setProperty("value",findField(mapping.first).getProperty("value"),nullptr);
+            }
+            if(hostState&&static_cast<int>(module)==static_cast<int>(transform::modules::Id::grain)&&oldBufferPage)
+                module=static_cast<int>(transform::modules::Id::buffer);
+        }
         if(hostState)
         {
             state.setProperty("editorModule", module, nullptr);
             state.setProperty("waveAdvancedPage", advancedPage, nullptr);
+            state.setProperty("bufferRhythmPage", incomingSchema>=20&&rhythmPage, nullptr);
         }
+        state.setProperty("speakText",incomingSchema>=23?speakText:juce::String(transform::speak::defaultText),nullptr);
         if(waveData.toString().isNotEmpty())
         {
             state.setProperty("userWaveData",waveData,nullptr);
@@ -618,6 +746,7 @@ juce::Result TransformAudioProcessor::loadPresetFromFile(
     setSavedParameterState(restored);
     restoreUserWave(restored);
     parameters.replaceState(restored);
+    restoreSpeakText(restored);
     for (int bank = 0; bank < transform::sequencer::bankCount; ++bank)
     {
         selectedWaveforms[static_cast<size_t>(bank)] = juce::jlimit(-1, 13, static_cast<int>(restored.getProperty("waveform" + juce::String(bank + 1), 4)));
@@ -646,6 +775,34 @@ void TransformAudioProcessor::restoreUserWave(const juce::ValueTree& state)
     transform::wavetable::Cycle samples{};
     if(decodeUserWave(state,samples))
         moduleChain.setUserWave(transform::wavetable::analyseCycle(samples));
+}
+
+void TransformAudioProcessor::restoreSpeakText(const juce::ValueTree& state)
+{
+    const auto text=state.getProperty("speakText",transform::speak::defaultText).toString().substring(0,transform::speak::maxTextLength);
+    const auto utf8=text.toStdString();
+    moduleChain.publishSpeak({transform::speak::compile(utf8,false),transform::speak::compile(utf8,true)},true);
+    speakTextRevision.fetch_add(1,std::memory_order_release);
+}
+
+juce::String TransformAudioProcessor::getSpeakText() const
+{
+    const juce::ScopedLock lock(midiStateLock);
+    return parameters.state.getProperty("speakText",transform::speak::defaultText).toString();
+}
+
+void TransformAudioProcessor::setSpeakText(const juce::String& incoming)
+{
+    const auto text=incoming.substring(0,transform::speak::maxTextLength);
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        if(parameters.state.getProperty("speakText",transform::speak::defaultText).toString()==text)return;
+        parameters.state.setProperty("speakText",text,nullptr);
+        const auto utf8=text.toStdString();
+        moduleChain.publishSpeak({transform::speak::compile(utf8,false),transform::speak::compile(utf8,true)},false);
+        speakTextRevision.fetch_add(1,std::memory_order_release);
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
 }
 
 juce::String TransformAudioProcessor::getUserWaveName() const
@@ -784,10 +941,13 @@ TransformAudioProcessor::createParameterLayout()
     auto outputRange = juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f);
     outputRange.setSkewForCentre(0.0f);
 
-    for (const auto& module : transform::modules::info)
+    for (std::size_t moduleIndex=0;moduleIndex<transform::modules::index(transform::modules::Id::buffer);++moduleIndex)
+    {
+        const auto& module=transform::modules::info[moduleIndex];
         layout.push_back(std::make_unique<APB>(
             juce::ParameterID(module.parameterId, 1),
             juce::String(module.name) + " Enabled", false));
+    }
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::mix, 1), "Mix",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 35.0f,
@@ -1031,8 +1191,9 @@ TransformAudioProcessor::createParameterLayout()
         juce::NormalisableRange<float>(1.0f, 1000.0f, 1.0f, 0.5f), 15.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("freezeGlide", 1), "Freeze Glide",
         juce::NormalisableRange<float>(0.0f, 500.0f, 1.0f, 0.5f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
-    for (const auto& p : transform::grain::info)
+    for (std::size_t i=0;i<transform::grain::mainCount;++i)
     {
+        const auto& p=transform::grain::info[i];
         const auto range = juce::NormalisableRange<float>(p.low, p.high, p.step, p.skew);
         if (juce::String(p.id) == "grainSync")
         {
@@ -1323,6 +1484,82 @@ TransformAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<API>(juce::ParameterID("fxOrder",1),"FX Processing Order",0,
         transform::modules::fxOrderCount-1,0));
     addCreative(transform::wavetable::info,"Wavetable ");
+    // Append the buffer parameters after all prior parameters so automation
+    // IDs AND the original host parameter ordering remain unchanged.
+    for(std::size_t index=transform::grain::mainCount;index<transform::grain::info.size();++index)
+    {
+        using namespace transform::grain;
+        const auto& p=info[index];
+        const auto fullName=juce::String(helpName(p));
+        const auto hostName=index==bufferOn?juce::String("Buffer Enabled"):
+            (fullName.startsWithIgnoreCase("Buffer ")?fullName:juce::String("Buffer ")+fullName);
+        if(index==bufferOn||index==hold||index==loop||index==lengthSync)
+        {
+            layout.push_back(std::make_unique<APB>(juce::ParameterID(p.id,1),hostName,p.initial>=.5f));
+            continue;
+        }
+        juce::StringArray choices;
+        const auto appendChoices=[&](const auto& names){for(const auto* name:names)choices.add(name);};
+        if(index==direction)appendChoices(directionNames);
+        else if(index==trigger)appendChoices(triggerNames);
+        else if(index==holdMode)appendChoices(holdNames);
+        if(index==captureGrid||index==refresh||index==lengthGrid)
+        {
+            const bool lengthDivision=index==lengthGrid;
+            const auto attributes=juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction([lengthDivision](float value,int)
+                {
+                    return juce::String(transform::grain::clockNames[static_cast<std::size_t>(
+                        juce::jlimit(lengthDivision?1:0,transform::grain::clockLast,juce::roundToInt(value)))]);
+                }).withValueFromStringFunction([lengthDivision](const juce::String& value)
+                {
+                    for(int i=lengthDivision?1:0;i<=transform::grain::clockLast;++i)
+                        if(value.trim().equalsIgnoreCase(transform::grain::clockNames[static_cast<std::size_t>(i)]))
+                            return static_cast<float>(i);
+                    return lengthDivision?static_cast<float>(transform::grain::defaultLengthDivision):0.f;
+                });
+            layout.push_back(std::make_unique<APF>(juce::ParameterID(p.id,1),hostName,
+                juce::NormalisableRange<float>(p.low,p.high,p.step,p.skew),p.initial,attributes));
+            continue;
+        }
+        if(!choices.isEmpty())
+        {
+            layout.push_back(std::make_unique<APC>(juce::ParameterID(p.id,1),hostName,choices,static_cast<int>(p.initial)));
+            continue;
+        }
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(p.id,1),hostName,
+            juce::NormalisableRange<float>(p.low,p.high,p.step,p.skew),p.initial,
+            juce::AudioParameterFloatAttributes().withLabel(p.unit)));
+    }
+    // The four BUFFER parameters retain their original IDs and indices.
+    // The former last, non-sequencable playback-mode parameter is removed.
+    for(std::size_t bufferIndex=0;bufferIndex<transform::buffer::info.size();++bufferIndex)
+    {
+        const auto& p=transform::buffer::info[bufferIndex];
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(p.id,1),p.fullName,
+            juce::NormalisableRange<float>(p.low,p.high,p.step,p.skew),p.initial,
+            juce::AudioParameterFloatAttributes().withLabel(p.unit)));
+    }
+    // Append new speech parameters; preserve every existing host index.
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("speakEnabled",1),"Speak Enabled",false));
+    const auto addSpeechParameter=[&layout](const transform::speak::Parameter& speechParameter)
+    {
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(speechParameter.id,1),speechParameter.fullName,
+            juce::NormalisableRange<float>(speechParameter.low,speechParameter.high,speechParameter.step,speechParameter.skew),
+            speechParameter.initial,juce::AudioParameterFloatAttributes().withLabel(speechParameter.unit)));
+    };
+    for(std::size_t speechIndex=0;speechIndex<transform::speak::voiceCharacter;++speechIndex)
+        addSpeechParameter(transform::speak::info[speechIndex]);
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("speakPhonetic",1),"Speech Input",
+        juce::StringArray{"Text","Phonetic"},0));
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("speakSing",1),"Speech Mode",
+        juce::StringArray{"Speech","Sing"},0));
+    addSpeechParameter(transform::speak::info[transform::speak::voiceCharacter]);
+    addSpeechParameter(transform::speak::info[transform::speak::sibilance]);
+    for(const auto& send:transform::modules::sendInfo)
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(send.id,1),send.name,
+            juce::NormalisableRange<float>(0.0f,100.0f,0.1f),0.0f,
+            juce::AudioParameterFloatAttributes().withLabel("%")));
     return { layout.begin(), layout.end() };
 }
 
@@ -1357,6 +1594,7 @@ void TransformAudioProcessor::bindParameterPointers()
     raw.freqDivision = bind("freqDivision");
     raw.harmonyMode = bind("harmonyMode");
     for (std::size_t i = 0; i < raw.grain.size(); ++i) raw.grain[i] = bind(transform::grain::info[i].id);
+    for (std::size_t i = 0; i < raw.bufferTexture.size(); ++i) raw.bufferTexture[i] = bind(transform::buffer::info[i].id);
     raw.freeze = { bind("freezePitch"), bind("freezeSize"), bind("freezePosition"), bind("freezeBlend") };
     raw.freezeExtra = { bind("freezeDensity"), bind("freezeSmooth"), bind("freezeDrift"), bind("freezeCapture") };
     raw.freezeMode = bind("freezeMode");
@@ -1367,6 +1605,9 @@ void TransformAudioProcessor::bindParameterPointers()
     raw.morph = { bind("morphHarmonics"), bind("morphTimbre"), bind("morphSub"), bind("morphResponse"), bind("morphBlend") };
     raw.morphExtra = { bind("morphDensity"), bind("morphSmear"), bind("morphModRate"), bind("morphModDepth") };
     raw.fxOrder=bind("fxOrder");
+    for(std::size_t i=0;i<raw.speak.size();++i)raw.speak[i]=bind(transform::speak::info[i].id);
+    raw.speakPhonetic=bind("speakPhonetic");raw.speakSing=bind("speakSing");
+    for(std::size_t i=0;i<raw.sends.size();++i) raw.sends[i]=bind(transform::modules::sendInfo[i].id);
     raw.morphMode = bind("morphMode");
     for(std::size_t i=0;i<raw.spectral.size();++i) raw.spectral[i]=bind(transform::creative::spectralInfo[i].id);
     for(std::size_t i=0;i<raw.wavetable.size();++i) raw.wavetable[i]=bind(transform::wavetable::info[i].id);
@@ -1433,8 +1674,11 @@ void TransformAudioProcessor::bindParameterPointers()
     for (int step = 0; step < transform::sequencer::stepCount; ++step)
         raw.sequencerGateSteps[static_cast<size_t>(step)] = bind(transform::sequencer::gateStepParameterId(step));
     for (size_t target = 0; target < transform::sequencer::targets.size(); ++target)
-        sequencerTargetParameters[target] = parameters.getParameter(
-            transform::sequencer::targets[target].parameterId);
+        sequencerTargetParameters[target] =
+            (target + 1 == static_cast<std::size_t>(transform::sequencer::bufferCaptureTargetChoice)
+                || target + 1 == static_cast<std::size_t>(transform::sequencer::speakTriggerTargetChoice))
+                ? nullptr // momentary action, not a persistent host parameter
+                : parameters.getParameter(transform::sequencer::targets[target].parameterId);
 }
 
 float TransformAudioProcessor::load(const std::atomic<float>* value) noexcept
@@ -1614,6 +1858,12 @@ bool TransformAudioProcessor::isBusesLayoutSupported(
     const auto input = layouts.getMainInputChannelSet();
     const auto output = layouts.getMainOutputChannelSet();
     const auto sidechain = layouts.getChannelSet(true, 1);
+    for(int bus=1;bus<layouts.outputBuses.size();++bus)
+    {
+        const auto channels=layouts.getChannelSet(false,bus);
+        if(!channels.isDisabled() && channels!=juce::AudioChannelSet::mono()
+            && channels!=juce::AudioChannelSet::stereo()) return false;
+    }
     return input == output
         && (output == juce::AudioChannelSet::mono()
             || output == juce::AudioChannelSet::stereo())
@@ -1625,11 +1875,12 @@ void TransformAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
 {
     juce::ignoreUnused(samplesPerBlock);
     currentSampleRate = juce::jmax(1.0, sampleRate);
-    moduleChain.prepare(currentSampleRate, getTotalNumOutputChannels(), juce::roundToInt(load(raw.fxOrder)));
+    moduleChain.prepare(currentSampleRate, getChannelCountOfBus(false,0), juce::roundToInt(load(raw.fxOrder)));
     deEssReductionDb.store(0.0f, std::memory_order_relaxed);
     channelReductionDb.store(0.0f, std::memory_order_relaxed);
     setLatencySamples(moduleChain.latency());
     freqTailSeconds.store(15.0f, std::memory_order_relaxed);
+    grainBufferTail.store(false,std::memory_order_relaxed);
     freezeStatus.store(transform::freeze::Status::bypassed, std::memory_order_relaxed);
     tuneDetector.prepare(currentSampleRate);
     tuneExpression.reset();
@@ -1649,6 +1900,8 @@ void TransformAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     resetSmoother(bypassValue, load(raw.bypass) >= 0.5f ? 1.0f : 0.0f);
     bankClocks = {};
     previousFrames = {};
+    bufferCaptureEdge.reset();
+    speakTriggerEdge.reset();
     sequencerGateEnvelopes.reset();
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
 }
@@ -1659,6 +1912,7 @@ void TransformAudioProcessor::releaseResources()
     deEssReductionDb.store(0.0f, std::memory_order_relaxed);
     channelReductionDb.store(0.0f, std::memory_order_relaxed);
     freqTailSeconds.store(15.0f, std::memory_order_relaxed);
+    grainBufferTail.store(false,std::memory_order_relaxed);
     freezeStatus.store(transform::freeze::Status::bypassed, std::memory_order_relaxed);
     tuneDetector.reset();
     tuneExpression.reset();
@@ -1669,6 +1923,8 @@ void TransformAudioProcessor::releaseResources()
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
     bankClocks = {};
     previousFrames = {};
+    bufferCaptureEdge.reset();
+    speakTriggerEdge.reset();
     sequencerGateEnvelopes.reset();
 }
 
@@ -1681,14 +1937,24 @@ float TransformAudioProcessor::sanitiseSample(float sample, float limit) noexcep
 
 // Hosts which invoke their own bypass callback still receive the same delay
 // advertised to the host. No FFT runs once the short disable fade is over.
+void TransformAudioProcessor::clearSendOutputs(juce::AudioBuffer<float>& hostBuffer)
+{
+    for(int bus=1;bus<getBusCount(false);++bus)
+        if(getChannelCountOfBus(false,bus)>0) getBusBuffer(hostBuffer,false,bus).clear();
+}
+
 void TransformAudioProcessor::processBlockBypassed(
     juce::AudioBuffer<float>& hostBuffer, juce::MidiBuffer& midi)
 {
     auto buffer = getBusBuffer(hostBuffer, false, 0);
+    clearSendOutputs(hostBuffer);
+    moduleChain.resetSends();
     captureMidiCC(midi);
     juce::ScopedNoDenormals noDenormals;
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
     previousFrames = {};
+    bufferCaptureEdge.reset();
+    speakTriggerEdge.reset();
     for (auto& value : sequencerAnimatedNormalised) value.store(-1.0f, std::memory_order_relaxed);
     moduleChain.setPitchControls(0.0f, 0.0f, 0.0f, false);
     moduleChain.setTuneCorrection(0.0f, 0.0f);
@@ -1698,8 +1964,11 @@ void TransformAudioProcessor::processBlockBypassed(
     moduleChain.disableHarmony();
     moduleChain.disableFreq();
     freqTailSeconds.store(15.0f, std::memory_order_relaxed);
+    grainBufferTail.store(false,std::memory_order_relaxed);
     moduleChain.disableFreeze();
     moduleChain.disableGrain();
+    moduleChain.disableBuffer();
+    moduleChain.disableSpeak();
     moduleChain.publishGrainActivity();
     moduleChain.disableMorph();
     moduleChain.clearWaveMidi();
@@ -1754,7 +2023,26 @@ void TransformAudioProcessor::processBlock(
     for (int channel = activeChannels; channel < hostChannels; ++channel)
         buffer.clear(channel, 0, sampleCount);
     if (sampleCount <= 0 || activeChannels <= 0)
+    {
+        clearSendOutputs(hostBuffer);
         return;
+    }
+    struct AuxWrite { float* left=nullptr; float* right=nullptr; };
+    std::array<AuxWrite,transform::modules::count> aux{};
+    transform::modules::Enabled hostSends{};
+    bool anyAux=false;
+    for(std::size_t i=0;i<aux.size();++i)
+    {
+        const int bus=transform::modules::sendBusIndex(static_cast<transform::modules::Id>(i));
+        if(getChannelCountOfBus(false,bus)<=0) continue;
+        auto output=getBusBuffer(hostBuffer,false,bus);
+        if(output.getNumChannels()==0) continue;
+        // Do not clear or write here: an auxiliary may share storage with
+        // the sidechain input until that sample has been consumed.
+        aux[i]={output.getWritePointer(0),output.getNumChannels()>1?output.getWritePointer(1):nullptr};
+        hostSends[i]=true;
+        anyAux=true;
+    }
     juce::Optional<juce::AudioPlayHead::PositionInfo> effectHostPosition;
     const bool freqNeedsTempo = load(raw.freqSync) >= 0.5f
         && load(raw.moduleEnabled[transform::modules::index(transform::modules::Id::freq)]) >= 0.5f
@@ -1987,6 +2275,27 @@ void TransformAudioProcessor::processBlock(
         moduleStates[i] = load(raw.moduleEnabled[i]) >= 0.5f;
     moduleChain.setEnabled(moduleStates);
     moduleChain.setFxOrder(juce::roundToInt(load(raw.fxOrder)));
+    const bool speakActive=moduleStates[transform::modules::index(transform::modules::Id::speak)]&&load(raw.bypass)<.5f;
+    transform::speak::Controls speakControls{};
+    for(std::size_t i=0;i<speakControls.size();++i)
+        speakControls[i]=sequenced(i==transform::speak::sibilance?speakSibilanceTargetChoice:
+            i==transform::speak::voiceCharacter?speakVoiceTargetChoice:
+            speakFirstTargetChoice+static_cast<int>(i),raw.speak[i]);
+    bool speakHigh=false;
+    if(speakActive)
+        for(const auto& frame:frames)
+        {
+            const auto& action=frame[static_cast<std::size_t>(speakTriggerTargetChoice)];
+            if(!action.assigned)continue;
+            speakHigh=transform::bufferSequence::captureLevel(action.canonical,action.depth);
+            sequencerAnimatedNormalised[static_cast<std::size_t>(speakTriggerTargetChoice-1)]
+                .store(speakHigh?1.f:0.f,std::memory_order_relaxed);
+            break;
+        }
+    if(!speakActive)
+        sequencerAnimatedNormalised[static_cast<std::size_t>(speakTriggerTargetChoice-1)].store(-1.f,std::memory_order_relaxed);
+    if(speakTriggerEdge.update(speakHigh))moduleChain.requestSpeak();
+    moduleChain.setSpeakControls(speakControls,load(raw.bypass)<.5f,load(raw.speakPhonetic)>=.5f,load(raw.speakSing)>=.5f);
     moduleChain.setPitchControls(
         sequenced(transform::sequencer::pitchSemitonesTargetChoice, raw.pitchSemitones),
         sequenced(transform::sequencer::pitchFineTargetChoice, raw.pitchFine),
@@ -1999,6 +2308,10 @@ void TransformAudioProcessor::processBlock(
         sequenced(transform::sequencer::pitchBlendTargetChoice, raw.pitchExtra[4]),
         sequenced(transform::sequencer::pitchFeedbackTargetChoice, raw.pitchExtra[5]),
         static_cast<int>(load(raw.pitchAlgorithm)));
+    transform::modules::SendLevels sendLevels{};
+    for(std::size_t i=0;i<sendLevels.size();++i)
+        sendLevels[i]=sequenced(transform::sequencer::sendFirstTargetChoice+static_cast<int>(i),raw.sends[i]);
+    moduleChain.setSendControls(sendLevels,hostSends,load(raw.bypass)<0.5f);
     transform::harmony::VoiceControls harmonyValues {};
     for (std::size_t i = 0; i < harmonyValues.size(); ++i)
     {
@@ -2034,11 +2347,75 @@ void TransformAudioProcessor::processBlock(
         * transform::freq::delayMs(freqValues.delay, freqValues.sync, hostTempo) * 0.001 : 0.0;
     freqTailSeconds.store(static_cast<float>(tail + 0.1), std::memory_order_relaxed);
 
-    transform::grain::Controls grainControls {};
-    if (moduleStates[transform::modules::index(transform::modules::Id::grain)] && load(raw.bypass) < 0.5f)
-        for (std::size_t i = 0; i < grainControls.size(); ++i)
-            grainControls[i] = sequenced(transform::sequencer::grainFirstTargetChoice + static_cast<int>(i), raw.grain[i]);
-    moduleChain.setGrainControls(grainControls, load(raw.bypass) < 0.5f, hostTempo);
+    transform::grain::Controls grainControls {},bufferControls{};
+    transform::buffer::Controls bufferTexture{};
+    const bool grainActive=moduleStates[transform::modules::index(transform::modules::Id::grain)] && load(raw.bypass)<.5f;
+    const bool bufferActive=moduleStates[transform::modules::index(transform::modules::Id::buffer)] && load(raw.bypass)<.5f;
+    if(grainActive)
+        for(std::size_t i=0;i<transform::grain::mainCount;++i)
+            grainControls[i]=sequenced(transform::sequencer::grainFirstTargetChoice+static_cast<int>(i),raw.grain[i]);
+    bool captureHigh = false;
+    if(bufferActive)
+    {
+        for(std::size_t i=transform::grain::mainCount;i<bufferControls.size();++i)
+            bufferControls[i]=load(raw.grain[i]);
+        for(std::size_t i=0;i<transform::grain::bufferKnobs.size();++i)
+        {
+            const auto index=transform::grain::bufferKnobs[i];
+            bufferControls[index]=sequenced(transform::sequencer::grainBufferFirstTargetChoice+static_cast<int>(i),raw.grain[index]);
+        }
+        for(std::size_t i=0;i<bufferTexture.size();++i)
+            bufferTexture[i]=sequenced(transform::sequencer::bufferTextureFirstTargetChoice+static_cast<int>(i),raw.bufferTexture[i]);
+        // Resolve the new binary targets from the same exclusive-owner
+        // frames as all other targets (including target depth and phase).
+        for (const auto& frame : frames)
+        {
+            const auto& capture = frame[static_cast<std::size_t>(bufferCaptureTargetChoice)];
+            if (capture.assigned)
+            {
+                captureHigh = transform::bufferSequence::captureLevel(capture.canonical,capture.depth);
+                sequencerAnimatedNormalised[static_cast<std::size_t>(bufferCaptureTargetChoice-1)]
+                    .store(captureHigh?1.f:0.f,std::memory_order_relaxed);
+                break;
+            }
+        }
+        for (const auto& frame : frames)
+        {
+            const auto& hold = frame[static_cast<std::size_t>(bufferHoldTargetChoice)];
+            if (hold.assigned)
+            {
+                const bool held = transform::bufferSequence::holdLevel(
+                    bufferControls[transform::grain::hold]>=.5f,hold.canonical,hold.depth,hold.bipolar,hold.negative);
+                bufferControls[transform::grain::hold]=held?1.f:0.f;
+                sequencerAnimatedNormalised[static_cast<std::size_t>(bufferHoldTargetChoice-1)]
+                    .store(held?1.f:0.f,std::memory_order_relaxed);
+                break;
+            }
+        }
+    }
+    else
+    {
+        sequencerAnimatedNormalised[static_cast<std::size_t>(bufferCaptureTargetChoice-1)].store(-1.f,std::memory_order_relaxed);
+        sequencerAnimatedNormalised[static_cast<std::size_t>(bufferHoldTargetChoice-1)].store(-1.f,std::memory_order_relaxed);
+    }
+    const bool sequenceCapture = bufferCaptureEdge.update(captureHigh);
+    double grainBeat=std::numeric_limits<double>::quiet_NaN();
+    if(effectHostPosition.hasValue()&&effectHostPosition->getIsPlaying())
+        if(const auto ppq=effectHostPosition->getPpqPosition())
+            if(std::isfinite(*ppq))grainBeat=*ppq;
+    double grainBeatsPerBar=4.0;
+    if(effectHostPosition.hasValue())
+        if(const auto signature=effectHostPosition->getTimeSignature())
+            if(signature->numerator>0&&signature->denominator>0)
+                grainBeatsPerBar=4.0*signature->numerator/signature->denominator;
+    // A held or looping buffer can sustain indefinitely; JUCE maps infinity
+    // to the VST3 infinite-tail flag rather than an enormous finite bounce.
+    grainBufferTail.store(bufferActive
+        &&(bufferControls[transform::grain::loop]>=.5f||std::abs(bufferControls[transform::grain::speed])<.001f),
+        std::memory_order_relaxed);
+    moduleChain.setGrainControls(grainControls,load(raw.bypass)<.5f,hostTempo,grainBeat,grainBeatsPerBar);
+    moduleChain.setBufferControls(bufferControls,bufferTexture,load(raw.bypass)<.5f,hostTempo,grainBeat,grainBeatsPerBar);
+    if (sequenceCapture) moduleChain.requestGrainCapture();
     const int freezeFirst = transform::sequencer::freezeFirstTargetChoice;
     const int freezeExtra = transform::sequencer::freezeExtraFirstTargetChoice;
     moduleChain.setFreezeControls({ sequenced(freezeFirst, raw.freeze[0]),
@@ -2170,7 +2547,8 @@ void TransformAudioProcessor::processBlock(
     // efficient tuner-only path. With correction active, consume each input
     // sample before it is overwritten; apply new estimates causally.
     const bool correctTune = analyseTune && tuneAmount > 0.0f;
-    if (analyseTune && !correctTune && !midiTune && !harmonyTracks
+    const bool speechRouteAnalysis=speakActive&&analyseTune;
+    if (!speechRouteAnalysis && analyseTune && !correctTune && !midiTune && !harmonyTracks
         && tuneDetector.process(buffer.getReadPointer(0),
             activeChannels > 1 ? buffer.getReadPointer(1) : nullptr, sampleCount))
     {
@@ -2214,12 +2592,14 @@ void TransformAudioProcessor::processBlock(
                 // or MIDI carrier is selected. Sample-ordered alongside
                 // the existing note handlers; no allocations or locks.
                 moduleChain.waveMidiEvent(event.data,event.numBytes);
+                if(bufferActive)moduleChain.grainMidiEvent(event.data,event.numBytes);
+                if(speakActive)moduleChain.speakMidiEvent(event.data,event.numBytes);
                 if (tuneHeldNotes.event(event.data, event.numBytes) && analyseTune && (midiTune || harmonyMode == 2)) refreshCorrection();
                 ++freezeMidi;
             }
         float dryL = left[sample];
         float dryR = right != nullptr ? right[sample] : dryL;
-        if ((correctTune || harmonyTracks || (analyseTune && midiTune)) && tuneDetector.process(&dryL, right != nullptr ? &dryR : nullptr, 1))
+        if (!speechRouteAnalysis && (correctTune || harmonyTracks || (analyseTune && midiTune)) && tuneDetector.process(&dryL, right != nullptr ? &dryR : nullptr, 1))
         {
             publishTuneFrequency(tuneDetector.getFrequency());
             refreshCorrection(true);
@@ -2246,12 +2626,24 @@ void TransformAudioProcessor::processBlock(
             ? sequencerGateEnvelopes.advance(gateMode, gateTarget, gateAttack, gateRelease)
             : std::array<float, 3> { 1.0f, 1.0f, 1.0f };
 
+        const std::array<float,2> originalForTune{{dryL,dryR}};
         float effectInputL = dryL * gateGains[0];
         float effectInputR = dryR * gateGains[0];
         float wetL = effectInputL;
         float wetR = effectInputR;
+        transform::modules::SendFrame sendFrame{};
         moduleChain.processFrame(wetL, wetR, dryL, dryR,
-            sideL != nullptr ? sideL[sample] : 0.0f, sideR != nullptr ? sideR[sample] : 0.0f, sideL != nullptr);
+            sideL != nullptr ? sideL[sample] : 0.0f, sideR != nullptr ? sideR[sample] : 0.0f, sideL != nullptr,
+            anyAux?&sendFrame:nullptr);
+        if(speechRouteAnalysis)
+        {
+            const auto analysisInput=moduleChain.speakBeforeLead()?moduleChain.leadInput():originalForTune;
+            if(tuneDetector.process(&analysisInput[0],right!=nullptr?&analysisInput[1]:nullptr,1))
+            {
+                publishTuneFrequency(tuneDetector.getFrequency());
+                refreshCorrection(true);
+            }
+        }
         wetL *= gateGains[1];
         wetR *= gateGains[1];
         const float mix = mixValue.getNextValue();
@@ -2261,6 +2653,18 @@ void TransformAudioProcessor::processBlock(
         processedL *= gateGains[2];
         processedR *= gateGains[2];
         const float bypass = bypassValue.getNextValue();
+        if(anyAux)
+        {
+            const float sendGain=(1.0f-bypass)*gateGains[1]*gateGains[2];
+            for(std::size_t i=0;i<aux.size();++i)
+            {
+                if(!aux[i].left) continue;
+                const float sl=sanitiseSample(sendFrame[i][0]*sendGain,64.0f);
+                const float sr=sanitiseSample(sendFrame[i][1]*sendGain,64.0f);
+                aux[i].left[sample]=aux[i].right?sl:0.5f*(sl+sr);
+                if(aux[i].right) aux[i].right[sample]=sr;
+            }
+        }
         left[sample] = sanitiseSample(
             processedL + (dryL - processedL) * bypass, 64.0f);
         if (right != nullptr)
@@ -2286,6 +2690,7 @@ void TransformAudioProcessor::getStateInformation(juce::MemoryBlock& destination
     state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
     state.setProperty("editorModule", getEditorModule(), nullptr);
     state.setProperty("waveAdvancedPage", getWaveAdvancedPage(), nullptr);
+    state.setProperty("bufferRhythmPage", getBufferRhythmPage(), nullptr);
     writeMidiMappingsToState(state);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
@@ -2305,10 +2710,12 @@ void TransformAudioProcessor::setStateInformation(const void* data, int size)
     setEditorZoomPercent(static_cast<int>(state.getProperty("editorZoomPercent", getEditorZoomPercent())));
     setEditorModule(static_cast<int>(state.getProperty("editorModule", getEditorModule())));
     setWaveAdvancedPage(static_cast<bool>(state.getProperty("waveAdvancedPage", false)));
+    setBufferRhythmPage(static_cast<bool>(state.getProperty("bufferRhythmPage", false)));
     stripInstanceProperties(state);
     setSavedParameterState(state);
     restoreUserWave(state);
     parameters.replaceState(state);
+    restoreSpeakText(state);
     for (int bank = 0; bank < transform::sequencer::bankCount; ++bank)
     {
         selectedWaveforms[static_cast<size_t>(bank)] = juce::jlimit(-1, 13, static_cast<int>(state.getProperty("waveform" + juce::String(bank + 1), 4)));

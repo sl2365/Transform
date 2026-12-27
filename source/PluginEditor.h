@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "CentreDetentedSlider.h"
 #include "SortedChoiceAttachment.h"
 #include "ComponentThemeEditor.h"
 #include "CompactRadioStyle.h"
@@ -26,102 +27,7 @@ private:
     using SliderAttachment =
         juce::AudioProcessorValueTreeState::SliderAttachment;
 
-    class DetentedSlider final : public juce::Slider
-    {
-    public:
-        std::function<bool()> onSavedStateReset;
-        std::function<void()> onInitReset;
-        void setCentreDetent(double value, double radius)
-        {
-            centreDetent = value;
-            detentRadius = juce::jmax(0.0, radius);
-            centreDetentEnabled = true;
-            getProperties().set("hasCentreDetent", true);
-            getProperties().set("centreDetentValue", value);
-        }
-        double snapValue(double attemptedValue, DragMode dragMode) override
-        {
-            if (centreDetentEnabled && dragMode != notDragging
-                && std::abs(attemptedValue - centreDetent) <= detentRadius)
-                return centreDetent;
-            return attemptedValue;
-        }
-        void mouseDown(const juce::MouseEvent& event) override
-        {
-            middleResetGesture = event.mods.isMiddleButtonDown();
-            if (middleResetGesture)
-            {
-                if (isEnabled() && onInitReset != nullptr)
-                    onInitReset();
-                return;
-            }
-            // Latch precision for the gesture: changing the native drag
-            // sensitivity halfway through an absolute drag would jump the value.
-            if (normalDragSensitivity > 0)
-                setMouseDragSensitivity(normalDragSensitivity);
-            normalDragSensitivity = 0;
-            if (event.mods.isLeftButtonDown() && event.mods.isShiftDown())
-            {
-                normalDragSensitivity = getMouseDragSensitivity();
-                setMouseDragSensitivity(normalDragSensitivity * 5);
-            }
-            juce::Slider::mouseDown(event);
-        }
-        void mouseDrag(const juce::MouseEvent& event) override
-        {
-            if (! middleResetGesture)
-                juce::Slider::mouseDrag(event);
-        }
-        void mouseUp(const juce::MouseEvent& event) override
-        {
-            if (middleResetGesture)
-            {
-                middleResetGesture = false;
-                return;
-            }
-            juce::Slider::mouseUp(event);
-            if (normalDragSensitivity > 0)
-            {
-                setMouseDragSensitivity(normalDragSensitivity);
-                normalDragSensitivity = 0;
-            }
-        }
-        void mouseWheelMove(const juce::MouseEvent& event,
-                            const juce::MouseWheelDetails& wheel) override
-        {
-            // Keep JUCE's native parameter gestures, range mapping and minimum
-            // discrete increment; scale only the wheel movement.
-            auto adjusted = wheel;
-            if (event.mods.isShiftDown())
-            {
-                adjusted.deltaX *= 0.2f;
-                adjusted.deltaY *= 0.2f;
-            }
-            juce::Slider::mouseWheelMove(event, adjusted);
-        }
-        void mouseDoubleClick(const juce::MouseEvent& event) override
-        {
-            if (!event.mods.isLeftButtonDown() || middleResetGesture || event.mods.isMiddleButtonDown() || event.mods.isRightButtonDown())
-                return;
-            if (onSavedStateReset != nullptr)
-            {
-                if (onSavedStateReset())
-                    return;
-                if (onInitReset != nullptr)
-                {
-                    onInitReset();
-                    return;
-                }
-            }
-            juce::Slider::mouseDoubleClick(event);
-        }
-    private:
-        double centreDetent = 0.0;
-        double detentRadius = 0.0;
-        bool centreDetentEnabled = false;
-        bool middleResetGesture = false;
-        int normalDragSensitivity = 0;
-    };
+    using DetentedSlider = dca::CentreDetentedSlider;
 
     class SteppedComboBox final : public juce::ComboBox
     {
@@ -199,6 +105,8 @@ private:
         std::function<juce::String()> parameterIdProvider;
         bool dragHandleOnly = false;
         bool dragHandleRight = false;
+        float nativeMarkerGap = 0.f;
+        float nativeCaptionCentreX = -1.0f; // optional measured BUFFER heading centre
         void refreshThemeColour();
         void setTargetAppearance(bool assigned, juce::Colour accent);
         void paint(juce::Graphics&) override;
@@ -308,6 +216,83 @@ private:
     Dial* freqDivisionDial = nullptr;
     std::unique_ptr<juce::ParameterAttachment> freqModeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> freqSyncAttachment;
+    // Shared linked page selector: unchanged Wavetable geometry and native font.
+    class WavePageRail final : public juce::Component
+    {
+    public:
+        explicit WavePageRail(const char* secondary="ADVANCED",const char* primary="MAIN") : secondaryCaption(secondary),primaryCaption(primary) {}
+        static constexpr int radioPitch=18, captionX=49;
+        void setPage(bool advanced)
+        {
+            if(advancedPage!=advanced){advancedPage=advanced;repaint();}
+        }
+        void paint(juce::Graphics&) override;
+    private:
+        juce::String secondaryCaption,primaryCaption;
+        bool advancedPage=false;
+    };
+    // The leading :: is a dedicated drag handle. Leave the normal button
+    // body to JUCE, especially HOLD's existing momentary mouse-down action.
+    class BufferTargetButton final : public juce::ToggleButton
+    {
+    public:
+        juce::String sequencerDragId;
+        void mouseDown(const juce::MouseEvent&) override;
+        void mouseDrag(const juce::MouseEvent&) override;
+        void mouseUp(const juce::MouseEvent&) override;
+        void setSequencerAppearance(int bank, juce::Colour accent, std::optional<float> animated);
+    private:
+        bool dragGesture = false;
+    };
+    std::array<BufferTargetButton,2> grainBufferSwitches;
+    juce::ToggleButton grainHoldModeButton;
+    std::unique_ptr<juce::ParameterAttachment> grainHoldModeAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bufferLoopAttachment;
+    std::array<Dial*,transform::buffer::info.size()> bufferDials{};
+    std::unique_ptr<juce::ParameterAttachment> grainHoldAttachment;
+    bool grainHoldPressed=false, grainHoldDown=false, grainHoldMomentaryGesture=false;
+    bool updatingGrainHoldControls=false;
+    dca::compactRadio::LedLabelToggle grainLengthSyncButton;
+    juce::Label grainLengthSyncLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> grainLengthSyncAttachment;
+    std::array<juce::Label,2> grainBufferModeLabels;
+    std::array<dca::compactRadio::LedLabelToggle,3> grainDirectionButtons, grainTriggerButtons;
+    std::array<std::unique_ptr<juce::ParameterAttachment>,2> grainModeAttachments;
+    BufferTargetButton grainCaptureButton;
+    class SpeechTextEditor final : public juce::TextEditor
+    {
+    public:
+        std::function<void()> onSpeak;
+        bool keyPressed(const juce::KeyPress& key) override
+        {
+            if(key.getKeyCode()==juce::KeyPress::returnKey)
+            {
+                if(key.getModifiers().isShiftDown()||key.getModifiers().isCtrlDown())
+                    insertTextAtCaret("\n");
+                else if(onSpeak) onSpeak();
+                return true;
+            }
+            return juce::TextEditor::keyPressed(key);
+        }
+    };
+    SpeechTextEditor speakText;
+    BufferTargetButton speakTriggerButton;
+    std::array<Dial*,transform::speak::count> speakDials{};
+    std::array<Dial*,transform::modules::count> sendDials{};
+    std::array<dca::compactRadio::LedLabelToggle,2> speakInputButtons,speakModeButtons;
+    std::array<std::unique_ptr<juce::ParameterAttachment>,2> speakModeAttachments;
+    unsigned displayedSpeakRevision=0;
+    class GrainBufferDisplay final : public juce::Component
+    {
+    public:
+        void tick(TransformAudioProcessor&);
+        void paint(juce::Graphics&) override;
+    private:
+        transform::grain::BufferFrame frame{};
+        std::uint32_t captureFlashStarted=0;
+        bool captureFlash=false;
+    } grainBufferDisplay;
+    void updateGrainVisibility();
     std::array<Dial*, transform::grain::info.size()> grainDials {};
     dca::compactRadio::LedLabelToggle grainSyncButton;
     juce::Label grainSyncLabel;
@@ -348,27 +333,15 @@ private:
     } spectralDisplay;
     std::array<Dial*, transform::wavetable::info.size()> waveDials {};
     dca::compactRadio::LedLabelToggle waveSyncButton;
-    class WavePageRail final : public juce::Component
-    {
-    public:
-        // Radiance's 18 px radio spacing, rotated into a compact row.
-        static constexpr int radioPitch=18, captionX=49;
-        void setPage(bool advanced)
-        {
-            if(advancedPage!=advanced){advancedPage=advanced;repaint();}
-        }
-        void paint(juce::Graphics&) override;
-    private:
-        bool advancedPage=false;
-    } wavePageRail;
+    WavePageRail wavePageRail;
     std::array<dca::compactRadio::LedLabelToggle,2> wavePageButtons;
     juce::Label waveSyncLabel;
     ParameterDragLabel waveSelectorLabel;
     // Use the same guarded single-step wheel handler as TUNE and SEQ.
     SteppedComboBox waveSelector;
-    juce::Label waveCarrierLabel;
+    ParameterDragLabel waveCarrierLabel;
     std::array<dca::compactRadio::LedLabelToggle,transform::wavetable::carrierNames.size()> waveCarrierButtons;
-    juce::TextButton waveImportButton {"IMPORT"};
+    juce::ToggleButton waveImportButton {"IMPORT"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> waveSyncAttachment;
     std::unique_ptr<dca::SortedChoiceAttachment> waveSelectorAttachment;
     std::unique_ptr<juce::ParameterAttachment> waveCarrierAttachment;
@@ -466,7 +439,14 @@ private:
         bool held = false, dragged = false;
     };
     std::array<FxSelectorButton, transform::modules::count> moduleTabs;
-    static constexpr int fxSelectorStart=24, fxSelectorWidth=76, fxSelectorPitch=81;
+    class FxGroupLink final : public juce::Component
+    {
+    public:
+        void paint(juce::Graphics&) override;
+    };
+    std::array<FxGroupLink,2> fxLeadLinks;
+    // 12 equal native-font buttons; retain the 5 px gap.
+    static constexpr int fxSelectorStart=22, fxSelectorWidth=63, fxSelectorPitch=68;
     static juce::Rectangle<int> fxSelectorSlot(int slot) noexcept
     { return {fxSelectorStart+slot*fxSelectorPitch,65,fxSelectorWidth,24}; }
     static juce::Rectangle<int> fxStageSlot(int choice,int slot) noexcept;
@@ -519,6 +499,7 @@ private:
     std::unique_ptr<juce::ParameterAttachment> bypassAttachment;
     juce::ToggleButton mixLockButton;
     juce::ToggleButton presetBrowserButton;
+    juce::ToggleButton sendsButton;
     juce::ToggleButton componentThemeButton;
     std::unique_ptr<templateTheme::ComponentThemeEditor> componentThemeEditor;
     bool presetChooserActive = false;
@@ -574,6 +555,7 @@ private:
     juce::Colour colourBarColour() const;
     void paintPanelSurround(juce::Graphics&, juce::Rectangle<float>, float globalY) const;
     void setPresetBrowserOpen(bool);
+    void setSendsOpen(bool);
     void updatePresetBrowserVisibility();
     void rebuildPresetFolderTree();
     void selectPresetFolder(const juce::File&);
@@ -615,7 +597,8 @@ private:
     void returnKeyPressed(int) override;
     void selectedRowsChanged(int) override;
     void timerCallback() override;
-    void saveInterfaceSettings(bool setZoomDefault = false) const;
+    void saveInterfaceSettings(bool setZoomDefault = false,
+                               std::optional<bool> animateOverride = std::nullopt) const;
     bool zoomTrackingReady = false;
     int observedEditorWidth = designWidth;
 
@@ -626,6 +609,8 @@ private:
     bool restoringLockedMix = false;
     double lockedMixValue = 35.0;
     bool presetBrowserOpen = false;
+    bool sendsOpen = false;
+    bool fxPanelVisible() const noexcept { return !presetBrowserOpen && !sendsOpen; }
     bool favouritesViewSelected = false;
     bool sequencerOpen = false;
     bool previousPresetKeyDown = false;

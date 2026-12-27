@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "BufferPanelLayout.h"
 #include "ThemeBackdrop.h"
 #include "SharedHeaderLayout.h"
 #include "MidiLearnIcon.h"
@@ -2188,9 +2189,7 @@ public:
         moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
         peakSlider.setScrollWheelEnabled(true);
         moveSlider.setScrollWheelEnabled(true);
-        peakSlider.setCentreDetent(0.0, 0.03);
         peakSlider.setDoubleClickReturnValue(true, 0.0);
-        moveSlider.setCentreDetent(0.0, 0.03);
         rateAttachment = makeSliderAttachment(transform::sequencer::bankId("sequencerRate", bankIndex), rateSlider);
         startAttachment = makeSliderAttachment(transform::sequencer::bankId("sequencerStart", bankIndex), startSlider);
         endAttachment = makeSliderAttachment(transform::sequencer::bankId("sequencerEnd", bankIndex), endSlider);
@@ -2672,12 +2671,14 @@ private:
     }
 
     std::unique_ptr<SliderAttachment> makeSliderAttachment(
-        const juce::String& id, juce::Slider& slider)
+        const juce::String& id, DetentedSlider& slider)
     {
         if (processor.isMidiLearnTarget(id))
             slider.getProperties().set("midiLearnId", id);
-        return std::make_unique<SliderAttachment>(processor.parameters,
-                                                   id, slider);
+        auto attachment = std::make_unique<SliderAttachment>(processor.parameters,
+                                                              id, slider);
+        slider.configureBipolarDetent();
+        return attachment;
     }
 
     void configureSavedReset(DetentedSlider& slider, juce::String id)
@@ -3019,7 +3020,18 @@ void TransformAudioProcessorEditor::ParameterDragLabel::paint(
     if (! draggable)
     {
         if (! dragHandleOnly)
-            juce::Label::paint(graphics);
+        {
+            if (static_cast<bool>(getProperties().getWithDefault("centredNativeHeading",false)))
+            {
+                auto colour=templateTheme::ink(*this,knobLabelColour);
+                if(!isEnabled())colour=colour.darker(0.42f);
+                graphics.setColour(colour);
+                graphics.setFont(getFont());
+                graphics.drawText(getText().trim(),getLocalBounds(),getJustificationType(),false);
+            }
+            else
+                juce::Label::paint(graphics);
+        }
         return;
     }
 
@@ -3036,6 +3048,21 @@ void TransformAudioProcessorEditor::ParameterDragLabel::paint(
     {
         graphics.drawFittedText("::", getLocalBounds(),
                                 juce::Justification::centred, 1, 0.72f);
+        return;
+    }
+
+    if (nativeCaptionCentreX >= 0.0f)
+    {
+        const float captionWidth=juce::GlyphArrangement::getStringWidth(labelFont,caption);
+        const float markerWidth=juce::GlyphArrangement::getStringWidth(labelFont,"::");
+        const float space=nativeMarkerGap;
+        const float left=nativeCaptionCentreX-captionWidth*.5f;
+        const float textHeight=static_cast<float>(getHeight());
+        const auto textBounds=juce::Rectangle<float>(left-1.f,0.f,captionWidth+2.f,textHeight);
+        graphics.drawText(caption,textBounds.getSmallestIntegerContainer(),juce::Justification::centred,false);
+        const float markerLeft=dragHandleRight?left+captionWidth+space:left-space-markerWidth;
+        const auto markerBounds=juce::Rectangle<float>(markerLeft-1.f,0.f,markerWidth+2.f,textHeight);
+        graphics.drawText("::",markerBounds.getSmallestIntegerContainer(),juce::Justification::centred,false);
         return;
     }
 
@@ -3095,6 +3122,52 @@ void TransformAudioProcessorEditor::ParameterDragLabel::mouseDrag(
             container->startDragging(
                 juce::var(juce::String(sequencerTargetDragPrefix) + parameterId),
                 this);
+}
+
+void TransformAudioProcessorEditor::BufferTargetButton::mouseDown(const juce::MouseEvent& event)
+{
+    dragGesture = false;
+    if (sequencerDragId.isNotEmpty() && isEnabled() && event.mods.isLeftButtonDown())
+    {
+        const juce::Font font(juce::FontOptions(9.f,juce::Font::bold));
+        const float captionWidth=juce::GlyphArrangement::getStringWidth(font,getButtonText());
+        const float markerWidth=juce::GlyphArrangement::getStringWidth(font,":: ");
+        const float markerEnd=(static_cast<float>(getWidth())-captionWidth)*.5f+markerWidth;
+        dragGesture=static_cast<float>(event.x)<markerEnd;
+    }
+    if (!dragGesture) juce::ToggleButton::mouseDown(event);
+}
+
+void TransformAudioProcessorEditor::BufferTargetButton::mouseDrag(const juce::MouseEvent& event)
+{
+    if (!dragGesture)
+    {
+        juce::ToggleButton::mouseDrag(event);
+        return;
+    }
+    if (!isEnabled() || event.getDistanceFromDragStart()<4) return;
+    if (auto* container=juce::DragAndDropContainer::findParentDragContainerFor(this))
+        if (!container->isDragAndDropActive())
+            container->startDragging(juce::var(juce::String(sequencerTargetDragPrefix)+sequencerDragId),this);
+}
+
+void TransformAudioProcessorEditor::BufferTargetButton::mouseUp(const juce::MouseEvent& event)
+{
+    if (!dragGesture) juce::ToggleButton::mouseUp(event);
+    dragGesture=false;
+}
+
+void TransformAudioProcessorEditor::BufferTargetButton::setSequencerAppearance(
+    int bank, juce::Colour accent, std::optional<float> animated)
+{
+    auto& props=getProperties();
+    const auto colour=bank>=0?accent.toString():juce::String();
+    const int state=animated.has_value()?(*animated>=.5f?1:0):-1;
+    if (props.getWithDefault("bufferSeqAccent",juce::String()).toString()==colour
+        && static_cast<int>(props.getWithDefault("bufferSeqActive",-1))==state) return;
+    props.set("bufferSeqAccent",colour);
+    props.set("bufferSeqActive",state);
+    repaint();
 }
 
 TransformAudioProcessorEditor::LookAndFeel::LookAndFeel(
@@ -3384,6 +3457,7 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("statusLedOnly", false));
     const bool snowflakeIcon = static_cast<bool>(
         button.getProperties().getWithDefault("snowflakeIcon", false));
+    const bool sendRoutingIcon = static_cast<bool>(button.getProperties().getWithDefault("sendRoutingIcon",false));
     const bool listIcon = static_cast<bool>(
         button.getProperties().getWithDefault("listIcon", false));
     const bool themeGearIcon = static_cast<bool>(
@@ -3408,7 +3482,8 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("standardTextButton", false));
     const bool midiIcon = static_cast<bool>(button.getProperties().getWithDefault("midiLearnIcon", false));
     const bool yellowActive = static_cast<bool>(button.getProperties().getWithDefault("yellowActive", false));
-    const bool active = button.getToggleState();
+    const int bufferSequenceState=static_cast<int>(button.getProperties().getWithDefault("bufferSeqActive",-1));
+    const bool active = bufferSequenceState>=0?bufferSequenceState!=0:button.getToggleState();
     // Use the visual state for icon colours without disabling Gate editing.
     const bool dimmed = sequencerDimmed(button);
     const bool enabled = button.isEnabled() && ! dimmed;
@@ -3433,6 +3508,32 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
         activeColour = activeColour.brighter(0.10f);
     if (shouldDrawButtonAsDown)
         activeColour = activeColour.darker(0.15f);
+
+    // Identical M/T indicator geometry and colours to Afterglow v1.97.8
+    // Freeze Mode; active means T (the Transform Latch parameter is zero).
+    if (static_cast<bool>(button.getProperties().getWithDefault("bufferHoldModeLed", false)))
+    {
+        const auto led = juce::Rectangle<float>(
+            dca::compactRadio::smallSequencerDiameter,
+            dca::compactRadio::smallSequencerDiameter)
+            .withCentre({ bounds.getCentreX(), 18.0f });
+        if (active && enabled)
+        {
+            g.setColour(activeColour.withAlpha(0.20f));
+            g.fillEllipse(led.expanded(3.0f));
+        }
+        g.setColour(active && enabled ? activeColour
+                                      : templateTheme::ink(*this, juce::Colour(0xff343940)));
+        g.fillEllipse(led);
+        g.setColour(active && enabled ? activeColour.brighter(0.30f)
+                                      : templateTheme::ink(*this, juce::Colour(0xff596069)));
+        g.drawEllipse(led, 1.0f);
+        g.setColour(templateTheme::ink(*this, knobLabelColour));
+        g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        g.drawText(active ? "T" : "M", 0, 0, button.getWidth(), 12,
+                   juce::Justification::centred, false);
+        return;
+    }
 
     // Module selection has its own gold style; the embedded power LED is
     // a separate child button and does not affect the selected tab.
@@ -3466,7 +3567,7 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
         return;
     }
 
-    if (snowflakeIcon || listIcon || themeGearIcon || presetArrowDirection != 0
+    if (snowflakeIcon || listIcon || sendRoutingIcon || themeGearIcon || presetArrowDirection != 0
         || saveIcon || saveAsIcon || folderIcon || rangeLinkIcon
         || randomIcon || mixLockIcon || standardTextButton || midiIcon)
     {
@@ -3519,11 +3620,19 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
         else if (standardTextButton)
         {
             g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-            g.drawFittedText(button.getButtonText(),
-                             (static_cast<bool>(button.getProperties().getWithDefault("hasSequencerPower", false))
-                                 ? button.getLocalBounds().withTrimmedLeft(16)
-                                 : button.getLocalBounds()).reduced(5, 2),
-                             juce::Justification::centred, 1);
+            if (static_cast<bool>(button.getProperties().getWithDefault("nativeBufferTextButton",false)))
+            {
+                const auto assigned=button.getProperties().getWithDefault("bufferSeqAccent",juce::String()).toString();
+                if (assigned.isNotEmpty() && enabled) g.setColour(juce::Colour::fromString(assigned));
+                g.drawText(button.getButtonText(),button.getLocalBounds().reduced(2,2),
+                           juce::Justification::centred,false);
+            }
+            else
+                g.drawFittedText(button.getButtonText(),
+                                 (static_cast<bool>(button.getProperties().getWithDefault("hasSequencerPower", false))
+                                     ? button.getLocalBounds().withTrimmedLeft(16)
+                                     : button.getLocalBounds()).reduced(5, 2),
+                                 juce::Justification::centred, 1);
         }
         else if (rangeLinkIcon)
         {
@@ -3570,6 +3679,20 @@ void TransformAudioProcessorEditor::LookAndFeel::drawToggleButton(
         else if (themeGearIcon)
         {
             templateTheme::drawGearIcon(g, bounds);
+        }
+        else if (sendRoutingIcon)
+        {
+            const auto c=bounds.getCentre();
+            // A signal branching to three output sockets.
+            g.drawLine(c.x-6.0f,c.y,c.x-1.0f,c.y,1.5f);
+            g.drawLine(c.x-1.0f,c.y-5.0f,c.x-1.0f,c.y+5.0f,1.5f);
+            g.fillEllipse(c.x-8.0f,c.y-1.75f,3.5f,3.5f);
+            for(int row=-1;row<=1;++row)
+            {
+                const float y=c.y+5.0f*static_cast<float>(row);
+                g.drawLine(c.x-1.0f,y,c.x+5.0f,y,1.5f);
+                g.fillEllipse(c.x+4.0f,y-1.75f,3.5f,3.5f);
+            }
         }
         else if (listIcon)
         {
@@ -4066,7 +4189,7 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     mixDial = addDial(
         "mix", "MIX",
         "Blend dry and processed audio.");
-    mixDial->slider.setCentreDetent(50.0, 2.0);
+    mixDial->slider.setCentreDetent(50.0);
     mixDial->slider.setDoubleClickReturnValue(true, 50.0);
     mixDial->slider.textFromValueFunction = [](double value)
     {
@@ -4079,7 +4202,6 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     outputDial = addDial(
         "output", "OUT",
         "Adjust the final output level. 0 dB is unity gain.");
-    outputDial->slider.setCentreDetent(0.0, 0.6);
     outputDial->slider.setDoubleClickReturnValue(true, 0.0);
     themeDial = addDial(
         "", "THEME",
@@ -4134,7 +4256,7 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     browserMixDial->slider.setTextBoxStyle(
         juce::Slider::NoTextBox, false, 0, 0);
     browserMixDial->slider.getProperties().set("afterglowTopBarKnob", true);
-    browserMixDial->slider.setCentreDetent(50.0, 2.0);
+    browserMixDial->slider.setCentreDetent(50.0);
     browserMixDial->slider.setDoubleClickReturnValue(true, 50.0);
     browserMixDial->slider.textFromValueFunction = [](double value)
     {
@@ -4152,7 +4274,7 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         const auto& module = transform::modules::info[i];
         auto& tab = moduleTabs[i];
         tab.setName(module.name);
-        tab.setButtonText(module.name);
+        tab.setButtonText(transform::modules::selectorName(static_cast<transform::modules::Id>(i)));
         const auto stage=transform::modules::stageForModule(static_cast<transform::modules::Id>(i));
         tab.setTooltip(juce::String(module.description)
             + (stage==transform::modules::FxStage::lead
@@ -4178,6 +4300,11 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
             juce::AudioProcessorValueTreeState::ButtonAttachment>(
                 processor.parameters, module.parameterId, power);
     }
+    for(auto& link:fxLeadLinks)
+    {
+        link.setInterceptsMouseClicks(false,false);
+        content.addAndMakeVisible(link);
+    }
     const auto configureModuleLabel = [this](juce::Label& label, float fontSize,
                                                juce::Colour colour, bool bold)
     {
@@ -4196,13 +4323,10 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     waveDisplay.setInterceptsMouseClicks(false,false);
     content.addAndMakeVisible(waveDisplay);
     pitchSemitonesDial = addDial("pitchSemitones", "PITCH", "Transpose the signal by up to two octaves in either direction.");
-    pitchSemitonesDial->slider.setCentreDetent(0.0, 0.5);
     pitchSemitonesDial->slider.setDoubleClickReturnValue(true, 0.0);
     pitchFineDial = addDial("pitchFine", "FINE", "Adjust pitch by up to 100 cents above or below the selected interval.");
-    pitchFineDial->slider.setCentreDetent(0.0, 2.0);
     pitchFineDial->slider.setDoubleClickReturnValue(true, 0.0);
     pitchFormantDial = addDial("pitchFormant", "FORMANT", "Chords: shift resonance independently of the note.");
-    pitchFormantDial->slider.setCentreDetent(0.0, 0.2);
     pitchFormantDial->slider.setDoubleClickReturnValue(true, 0.0);
     pitchExtraDials[0] = addDial("pitchPreserve", "PRESERVE", "Chords: compensate for resonance shifts caused by transposition.");
     pitchExtraDials[1] = addDial("pitchGlide", "GLIDE", "Time to glide between manual pitch values.");
@@ -4231,17 +4355,14 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         knobs[0] = addDial(voice.intervalId, "INT", "Transpose this voice relative to the lead by up to two octaves.");
         knobs[0]->slider.setName("INTERVAL");
         knobs[0]->label.setName("INTERVAL");
-        knobs[0]->slider.setCentreDetent(0.0, 0.5);
         knobs[0]->slider.setDoubleClickReturnValue(true, voice.defaultInterval);
         knobs[1] = addDial(voice.panId, "PAN", "Balance this voice between left and right in stereo.");
-        knobs[1]->slider.setCentreDetent(0.0, 2.0);
         knobs[1]->slider.setDoubleClickReturnValue(true, 0.0);
         knobs[2] = addDial(voice.levelId, "LEVEL", "Add this voice to the lead. Zero mutes the voice.");
         knobs[2]->slider.setDoubleClickReturnValue(true, 0.0);
         knobs[3] = addDial(voice.formantId, "FORMANT", "Shift this harmony voice's resonances relative to the lead.");
         knobs[4] = addDial(voice.humanId, "HUMAN", "Add voice-specific detuning and timing offsets.");
         knobs[5] = addDial(voice.delayId, "DELAY", "Delay this harmony voice independently of the lead.");
-        knobs[3]->slider.setCentreDetent(0.0, 0.2);
         for (std::size_t j = 3; j < knobs.size(); ++j)
             knobs[j]->slider.setDoubleClickReturnValue(true, 0.0);
         for (auto* dial : knobs)
@@ -4319,9 +4440,6 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     freqDials[6] = addDial("freqPhase", "PHASE", "Right-channel carrier phase relative to the left.");
     freqDials[7] = addDial("freqCutoff", "FB LP", "Low-pass cutoff for the recirculating signal only.");
     freqDials[8] = addDial("freqBlend", "BLEND", "Mix this module with its unprocessed input.");
-    freqDials[6]->slider.setCentreDetent(0.0, 2.0);
-    freqDials[0]->slider.setCentreDetent(0.0, 2.0);
-    freqDials[1]->slider.setCentreDetent(0.0, 2.0);
     constexpr std::array<double, 9> freqDefaults {{ 0.0, 0.0, 0.0, 20.0, 1.0, 0.0, 0.0, 12000.0, 100.0 }};
     for (std::size_t i = 0; i < freqDials.size(); ++i)
         freqDials[i]->slider.setDoubleClickReturnValue(true, freqDefaults[i]);
@@ -4348,7 +4466,6 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     freqRelativeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.parameters, "freqRelative", freqRelativeButton);
     freqRelativeButton.onClick = [this] { updateModuleStatus(); };
     freqRelativeDial = addDial("freqRelativeShift", "SHIFT", "Shift frequencies by this percentage of the detected fundamental.");
-    freqRelativeDial->slider.setCentreDetent(0.0, 0.5);
     freqRelativeDial->slider.setDoubleClickReturnValue(true, 0.0);
     freqDivisionDial = addDial("freqDivision", "DELAY", "Time between successive feedback shifts in host-tempo note divisions.");
     freqDivisionDial->slider.textFromValueFunction = [](double value)
@@ -4366,13 +4483,17 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     for (std::size_t i = 0; i < grainDials.size(); ++i)
     {
         if (i == 17) continue; // SYNC is the separate S LED, not a rotary.
+        if(i>=transform::grain::mainCount&&std::find(transform::grain::bufferKnobs.begin(),
+            transform::grain::bufferKnobs.end(),i)==transform::grain::bufferKnobs.end())continue;
         const auto& grainParameter = transform::grain::info[i];
         auto* dial = grainDials[i] = addDial(grainParameter.id, grainParameter.name, grainParameter.help);
         dial->slider.setName(transform::grain::helpName(grainParameter));
         dial->label.setName(transform::grain::helpName(grainParameter));
-        dial->label.getProperties().set("unscaledGrainHeading", true);
+        if(i<transform::grain::mainCount)
+            dial->label.getProperties().set("unscaledGrainHeading", true);
+        else
+            dial->label.getProperties().set("centredNativeHeading",true);
         dial->slider.setDoubleClickReturnValue(true, grainParameter.initial);
-        if (grainParameter.low < 0 && grainParameter.high > 0) dial->slider.setCentreDetent(0.0, grainParameter.step * 2.0);
         dial->slider.getProperties().set("compactHarmonyReadout", true);
         dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 13);
         dial->label.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
@@ -4404,6 +4525,266 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         return static_cast<double>(transform::grain::defaultDivision);
     };
     grainDials[20]->slider.updateText();
+    {
+        using namespace transform::grain;
+        grainBufferDisplay.setInterceptsMouseClicks(false,false);
+        content.addAndMakeVisible(grainBufferDisplay);
+        // The FX-bar BUFFER LED is the only module power switch.
+        constexpr std::array<std::size_t,2> switchIndices{{hold,loop}};
+        for(std::size_t i=0;i<switchIndices.size();++i)
+        {
+            const auto& parameter=info[switchIndices[i]];
+            auto& button=grainBufferSwitches[i];
+            button.getProperties().set("standardTextButton",true);
+            button.getProperties().set("nativeBufferTextButton",true);
+            button.getProperties().set("yellowActive",true);
+            button.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+            button.setButtonText(parameter.name);
+            button.setName(helpName(parameter));button.setTooltip(parameter.help);
+            button.getProperties().set("midiLearnId",parameter.id);
+            button.setClickingTogglesState(i!=0);
+            if(i==1)
+                bufferLoopAttachment=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+                    processor.parameters,parameter.id,button);
+            content.addAndMakeVisible(button);
+        }
+        auto& holdButton=grainBufferSwitches[0];
+        holdButton.setButtonText(":: HOLD");
+        holdButton.sequencerDragId="grainHold";
+        grainHoldAttachment=std::make_unique<juce::ParameterAttachment>(
+            *processor.parameters.getParameter(info[hold].id),[this](float value)
+            {
+                const juce::ScopedValueSetter<bool> guard(updatingGrainHoldControls,true);
+                grainBufferSwitches[0].setToggleState(value>=.5f,juce::dontSendNotification);
+            });
+        grainHoldAttachment->sendInitialUpdate();
+        // Preserve the existing 0=Latch, 1=Momentary parameter. Afterglow's
+        // illuminated mode LED means Toggle, so the display mapping is inverse.
+        grainHoldModeButton.getProperties().set("bufferHoldModeLed",true);
+        grainHoldModeButton.getProperties().set("activeColour",juce::Colour(0xff55c96b).toString());
+        grainHoldModeButton.getProperties().set("midiLearnId",info[holdMode].id);
+        grainHoldModeButton.setClickingTogglesState(true);
+        grainHoldModeButton.setName(helpName(info[holdMode]));
+        grainHoldModeButton.setTooltip("M (unlit): Momentary, hold to protect the captured recording and release to resume. T (lit): Toggle, click HOLD to protect or resume recording.");
+        grainHoldModeButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        content.addAndMakeVisible(grainHoldModeButton);
+        grainHoldModeAttachment=std::make_unique<juce::ParameterAttachment>(
+            *processor.parameters.getParameter(info[holdMode].id),[this](float value)
+            {
+                grainHoldModeButton.setToggleState(value<.5f,juce::dontSendNotification);
+            });
+        grainHoldModeAttachment->sendInitialUpdate();
+        grainHoldModeButton.onClick=[this]
+        {
+            grainHoldModeAttachment->setValueAsCompleteGesture(
+                grainHoldModeButton.getToggleState()?0.f:1.f);
+        };
+        holdButton.onStateChange=[this]
+        {
+            if(updatingGrainHoldControls)return;
+            const bool down=grainBufferSwitches[0].isDown();
+            if(down&&!grainHoldDown)
+                grainHoldMomentaryGesture=processor.parameters.getRawParameterValue("grainHoldMode")->load()>=.5f;
+            const bool wasDown=grainHoldDown;
+            grainHoldDown=down;
+            if(grainHoldPressed&&!down)
+            {
+                grainHoldPressed=false;
+                grainHoldAttachment->setValueAsCompleteGesture(0.f);
+            }
+            else if(down&&!wasDown&&grainHoldMomentaryGesture&&!grainHoldPressed
+                    &&grainBufferSwitches[0].isShowing()&&grainBufferSwitches[0].isEnabled())
+            {
+                grainHoldPressed=true;
+                grainHoldAttachment->setValueAsCompleteGesture(1.f);
+            }
+        };
+        holdButton.onClick=[this]
+        {
+            // A momentary press still releases cleanly if automation changes
+            // the mode before mouse-up; it must never become a latch click.
+            if(!grainHoldMomentaryGesture&&processor.parameters.getRawParameterValue("grainHoldMode")->load()<.5f)
+                grainHoldAttachment->setValueAsCompleteGesture(grainBufferSwitches[0].getToggleState()?0.f:1.f);
+            grainHoldMomentaryGesture=false;
+        };
+        // Like Density, the two LENGTH values share one visual rotary.
+        const auto& lengthSyncParameter=info[lengthSync];
+        grainLengthSyncButton.getProperties().set("midiLearnId",lengthSyncParameter.id);
+        grainLengthSyncButton.getProperties().set("statusLedOnly",true);
+        grainLengthSyncButton.getProperties().set("activeColour",juce::Colour(0xffffad42).toString());
+        grainLengthSyncButton.setName(helpName(lengthSyncParameter));
+        grainLengthSyncButton.setTooltip(lengthSyncParameter.help);
+        grainLengthSyncButton.setClickingTogglesState(true);
+        content.addAndMakeVisible(grainLengthSyncButton);
+        grainLengthSyncAttachment=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+            processor.parameters,lengthSyncParameter.id,grainLengthSyncButton);
+        grainLengthSyncButton.onClick=[this]{updateGrainVisibility();};
+        configureModuleLabel(grainLengthSyncLabel,10.5f,knobLabelColour,true);
+        grainLengthSyncLabel.setText("S",juce::dontSendNotification);
+        grainLengthSyncLabel.setName(helpName(lengthSyncParameter));
+        grainLengthSyncLabel.setBorderSize(juce::BorderSize<int>(0));
+        grainLengthSyncLabel.setMinimumHorizontalScale(1.f);
+        grainLengthSyncLabel.setTooltip(lengthSyncParameter.help);
+        grainLengthSyncLabel.setInterceptsMouseClicks(true,false);
+        for(const auto clockIndex:{lengthGrid,captureGrid,refresh})
+        {
+            const bool lengthDivision=clockIndex==lengthGrid;
+            auto& slider=grainDials[clockIndex]->slider;
+            slider.textFromValueFunction=[lengthDivision](double value)
+            {
+                return juce::String(transform::grain::clockNames[static_cast<std::size_t>(
+                    juce::jlimit(lengthDivision?1:0,transform::grain::clockLast,juce::roundToInt(value)))]);
+            };
+            slider.valueFromTextFunction=[lengthDivision](const juce::String& value)
+            {
+                for(int n=lengthDivision?1:0;n<=transform::grain::clockLast;++n)
+                    if(value.trim().equalsIgnoreCase(transform::grain::clockNames[static_cast<std::size_t>(n)]))
+                        return static_cast<double>(n);
+                return lengthDivision?static_cast<double>(transform::grain::defaultLengthDivision):0.0;
+            };
+            slider.updateText();
+        }
+        const auto setupMode=[&](std::size_t group,std::size_t parameterIndex,auto& buttons,const auto& names)
+        {
+            const auto& parameter=info[parameterIndex];
+            auto& heading=grainBufferModeLabels[group];
+            dca::compactRadio::configureHeading(heading);
+            heading.setText(parameter.name,juce::dontSendNotification);
+            heading.setName(helpName(parameter));
+            heading.setTooltip(parameter.help);
+            content.addAndMakeVisible(heading);
+            for(std::size_t i=0;i<buttons.size();++i)
+            {
+                auto& button=buttons[i];
+                dca::compactRadio::configure(button);
+                button.setButtonText(juce::String(names[i]).toUpperCase());
+                button.setName(helpName(parameter));
+                button.setTooltip(parameter.help);
+                button.getProperties().set("midiLearnId",parameter.id);
+                button.setClickingTogglesState(false);
+                button.onClick=[this,group,i]
+                {
+                    if(auto* attachment=grainModeAttachments[group].get())
+                        attachment->setValueAsCompleteGesture(static_cast<float>(i));
+                    updateGrainVisibility();
+                };
+                content.addAndMakeVisible(button);
+            }
+            auto& attachment=grainModeAttachments[group];
+            attachment=std::make_unique<juce::ParameterAttachment>(
+                *processor.parameters.getParameter(parameter.id),[buttonsPtr=&buttons](float value)
+                {
+                    const auto selected=juce::jlimit(0,static_cast<int>(buttonsPtr->size())-1,juce::roundToInt(value));
+                    for(std::size_t i=0;i<buttonsPtr->size();++i)
+                        (*buttonsPtr)[i].setToggleState(static_cast<int>(i)==selected,juce::dontSendNotification);
+                });
+            attachment->sendInitialUpdate();
+        };
+        setupMode(0,direction,grainDirectionButtons,directionNames);
+        setupMode(1,trigger,grainTriggerButtons,triggerNames);
+        for(std::size_t textureIndex=0;textureIndex<transform::buffer::info.size();++textureIndex)
+        {
+            const auto& parameter=transform::buffer::info[textureIndex];
+            auto* dial=bufferDials[textureIndex]=addDial(parameter.id,parameter.name,parameter.help);
+            dial->label.setName(parameter.fullName);
+            dial->slider.setName(parameter.fullName);
+            dial->label.setFont(juce::Font(juce::FontOptions(11.f,juce::Font::bold)));
+            dial->label.getProperties().set("centredNativeHeading",true);
+            dial->slider.getProperties().set("compactHarmonyReadout",true);
+            dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,60,13);
+            dial->slider.setDoubleClickReturnValue(true,parameter.initial);
+        }
+        grainCaptureButton.setButtonText(":: CAPT");
+        grainCaptureButton.sequencerDragId="grainCaptureAction";
+        grainCaptureButton.setName("CAPTURE BUFFER");
+        grainCaptureButton.setTooltip("Copy the selected live history into the playback buffer and restart the scan. GRID may delay capture. HOLD or 0% OVERDUB preserves it.");
+        grainCaptureButton.getProperties().set("standardTextButton",true);
+        grainCaptureButton.getProperties().set("nativeBufferTextButton",true);
+        grainCaptureButton.getProperties().set("yellowActive",true);
+        grainCaptureButton.setClickingTogglesState(false);
+        grainCaptureButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        grainCaptureButton.onClick=[this]{processor.requestGrainCapture();};
+        content.addAndMakeVisible(grainCaptureButton);
+    }
+    {
+        using namespace transform::speak;
+        for(std::size_t i=0;i<info.size();++i)
+        {
+            const auto& parameter=info[i];
+            auto* dial=speakDials[i]=addDial(parameter.id,parameter.name,parameter.help);
+            dial->label.setName(parameter.fullName);
+            dial->slider.setName(parameter.fullName);
+            dial->label.setFont(juce::Font(juce::FontOptions(11.f,juce::Font::bold)));
+            dial->label.getProperties().set("centredNativeHeading",true);
+            dial->slider.getProperties().set("compactHarmonyReadout",true);
+            dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,72,13);
+            dial->slider.setDoubleClickReturnValue(true,parameter.initial);
+        }
+        speakText.setName("Speech Text");
+        speakText.setTooltip("Enter English text or phoneme symbols. Enter speaks; Shift+Enter inserts a new line.");
+        speakText.setMultiLine(true,true);
+        speakText.setReturnKeyStartsNewLine(true);
+        speakText.setScrollbarsShown(true);
+        speakText.setSelectAllWhenFocused(false);
+        speakText.setInputRestrictions(maxTextLength);
+        speakText.setFont(juce::Font(juce::FontOptions(13.f)));
+        speakText.setColour(juce::TextEditor::textColourId,knobValueColour);
+        speakText.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff14181d));
+        speakText.setColour(juce::TextEditor::outlineColourId,knobTrackColour);
+        speakText.setColour(juce::TextEditor::focusedOutlineColourId,knobIndicatorColour);
+        speakText.setColour(juce::TextEditor::highlightColourId,juce::Colour(0xff47432c));
+        speakText.setColour(juce::TextEditor::highlightedTextColourId,knobValueColour);
+        speakText.setText(processor.getSpeakText(),false);
+        displayedSpeakRevision=processor.getSpeakTextRevision();
+        speakText.onTextChange=[this]{processor.setSpeakText(speakText.getText());};
+        speakText.onSpeak=[this]{if(speakTriggerButton.isEnabled()){processor.setSpeakText(speakText.getText());processor.requestSpeak();}};
+        content.addAndMakeVisible(speakText);
+        speakTriggerButton.setButtonText(":: SPEAK");
+        speakTriggerButton.sequencerDragId="speakAction";
+        speakTriggerButton.setName("Speak");
+        speakTriggerButton.setTooltip("Speak the current text from its beginning. Drag :: to a sequencer target to retrigger the phrase.");
+        speakTriggerButton.getProperties().set("standardTextButton",true);
+        speakTriggerButton.getProperties().set("nativeBufferTextButton",true);
+        speakTriggerButton.getProperties().set("yellowActive",true);
+        speakTriggerButton.setClickingTogglesState(false);
+        speakTriggerButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        speakTriggerButton.onClick=[this]{processor.setSpeakText(speakText.getText());processor.requestSpeak();};
+        content.addAndMakeVisible(speakTriggerButton);
+        const std::array<const char*,2> speechChoiceIds{{"speakPhonetic","speakSing"}};
+        const std::array<std::array<const char*,2>,2> speechChoiceNames{{{{"TEXT","PHONETIC"}},{{"SPEECH","SING"}}}};
+        const std::array<std::array<const char*,2>,2> speechChoiceTips{{
+            {{"Convert English text into phonemes.","Enter phonemes such as HH EH L OW, with optional stress digits."}},
+            {{"Use speech inflection around the voice pitch.","Use stable musical pitch with controlled vibrato; MIDI notes set the sung note."}}
+        }};
+        for(std::size_t group=0;group<speechChoiceIds.size();++group)
+        {
+            auto& buttons=group==0?speakInputButtons:speakModeButtons;
+            for(std::size_t i=0;i<buttons.size();++i)
+            {
+                auto& button=buttons[i];
+                dca::compactRadio::configure(button);
+                button.setButtonText(speechChoiceNames[group][i]);
+                button.setName(group==0?"Speech Input":"Speech Mode");
+                button.setTooltip(speechChoiceTips[group][i]);
+                button.getProperties().set("midiLearnId",speechChoiceIds[group]);
+                button.setClickingTogglesState(false);
+                button.onClick=[this,group,i]
+                {
+                    if(speakModeAttachments[group])
+                        speakModeAttachments[group]->setValueAsCompleteGesture(static_cast<float>(i));
+                };
+                content.addAndMakeVisible(button);
+            }
+            speakModeAttachments[group]=std::make_unique<juce::ParameterAttachment>(
+                *processor.parameters.getParameter(speechChoiceIds[group]),[this,group](float value)
+                {
+                    auto& choices=group==0?speakInputButtons:speakModeButtons;
+                    for(std::size_t i=0;i<choices.size();++i)
+                        choices[i].setToggleState(static_cast<int>(i)==juce::roundToInt(value),juce::dontSendNotification);
+                });
+            speakModeAttachments[group]->sendInitialUpdate();
+        }
+    }
     freezeDials[0] = addDial("freezePitch", "PITCH", "Transpose captured audio, set the micro-loop pitch or tune shaker brightness.");
     freezeDials[1] = addDial("freezeSize", "SIZE", "Length of overlapping grains or decay of shaker collisions.");
     freezeDials[2] = addDial("freezePosition", "POSITION", "Scan from the newest to the oldest captured audio.");
@@ -4412,12 +4793,10 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     freezeDials[5] = addDial("freezeDrift", "DRIFT", "Vary grain or loop capture positions, or stereo shaker randomness.");
     freezeDials[6] = addDial("freezeCapture", "CAPTURE", "Length of recent audio available for grain or micro-loop capture.");
     freezeDials[7] = addDial("freezeBlend", "BLEND", "Mix the generated sound with this module's input.");
-    freezeDials[0]->slider.setCentreDetent(0.0, 0.5);
     freezeDials[8] = addDial("freezeFormant", "FORMANT", "Change the source span within each pitched micro-loop without changing its fundamental.");
     freezeDials[9] = addDial("freezeAttack", "ATTACK", "Micro-loop note fade-in or shaker envelope response.");
     freezeDials[10] = addDial("freezeRelease", "RELEASE", "Micro-loop note fade-out or shaker envelope decay.");
     freezeDials[11] = addDial("freezeGlide", "GLIDE", "Smooth pitch transitions between overlapping Micro-loop MIDI notes in Mono or Legato.");
-    freezeDials[8]->slider.setCentreDetent(0.0, 0.2);
     freezeDials[3]->slider.textFromValueFunction = [this](double value)
     {
         return juce::String(juce::roundToInt(value)) + (freezeAlgorithmButtons[2].getToggleState() ? "" : " gr");
@@ -4513,7 +4892,6 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     vocoderDials[6] = addDial("vocoderDetune", "DETUNE", "Separate internal synth oscillator pitches by up to 100 cents.");
     vocoderDials[7] = addDial("vocoderUnvoiced", "UNVOICED", "Preserve consonants and speech detail from the incoming voice.");
     vocoderDials[8] = addDial("vocoderBlend", "BLEND", "Mix vocoded audio with this module input.");
-    vocoderDials[2]->slider.setCentreDetent(0.0, 0.2);
     vocoderDials[9] = addDial("vocoderShift", "SHIFT", "Retune the analysis and carrier filter bank together; upper bands are limited by sample rate.");
     vocoderDials[10] = addDial("vocoderContour", "CONTOUR", "Tilt the relative band levels from dark to bright around a flat centre.");
     vocoderDials[11] = addDial("vocoderCompand", "COMPAND", "Reduce modulator dynamics and lift quieter speech before analysis.");
@@ -4533,7 +4911,6 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         compactVocoderDial(vocoderDials[i]);
         vocoderDials[i]->slider.setDoubleClickReturnValue(true, vocoderDefaults[i]);
     }
-    for (int i : {9, 10, 12, 13}) vocoderDials[static_cast<std::size_t>(i)]->slider.setCentreDetent(0.0, 0.2);
     configureFreezeRadio(vocoderCarrierLabel, vocoderCarrierButtons, vocoderCarrierAttachment,
                          "vocoderCarrier", "MODE", "Vocoder using MIDI saw or pulse, noise or external sidechain, or Talk Box vowel articulation.", transform::vocoder::carrierNames);
     const auto setupCreativeDials = [this, &configureModuleLabel](auto& dials, const auto& info,
@@ -4552,8 +4929,6 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
             dial->slider.getProperties().set("compactHarmonyReadout",true);
             dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,76,13);
             dial->slider.setDoubleClickReturnValue(true,param.initial);
-            if((juce::String(param.id)=="talkFormant" || juce::String(param.id)=="talkEnvDepth" || juce::String(param.id)=="talkLfoDepth" || juce::String(param.id)=="spectralGain" || (juce::String(param.id).startsWith("waveTable") && param.low<0 && param.high>0)))
-                dial->slider.setCentreDetent(0,param.step*2);
         }
         auto& rate=dials[divisionIndex]->slider;
         rate.textFromValueFunction=[](double v){return juce::String(transform::grain::divisionNames[static_cast<std::size_t>(juce::jlimit(1,12,juce::roundToInt(v))-1)]);};
@@ -4597,7 +4972,6 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         slider.updateText();
     }
     auto& intervalSlider=waveDials[transform::wavetable::interval]->slider;
-    intervalSlider.setCentreDetent(0.0,0.5);
     intervalSlider.textFromValueFunction=[](double value)
     {
         const int semitones=juce::roundToInt(value);
@@ -4607,7 +4981,7 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     // Same signed-position presentation as the dry/wet MIX control.
     // The underlying 0-100 power crossfade and saved 35% default remain.
     auto& intervalMixSlider=waveDials[transform::wavetable::intervalLevel]->slider;
-    intervalMixSlider.setCentreDetent(50.0,2.0);
+    intervalMixSlider.setCentreDetent(50.0);
     intervalMixSlider.textFromValueFunction=[](double value)
     {
         const double signedValue=2.0*value-100.0;
@@ -4671,7 +5045,12 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     waveCarrierLabel.setText(carrierParam.name,juce::dontSendNotification);
     waveCarrierLabel.setName(transform::grain::helpName(carrierParam));
     waveCarrierLabel.setTooltip(carrierParam.help);
-    waveCarrierLabel.setJustificationType(juce::Justification::centredTop);
+    // Draw the heading through the same native-font path as the adjacent
+    // knob captions, but without a sequencer marker or draggable parameter.
+    waveCarrierLabel.getProperties().set("centredNativeHeading",true);
+    waveCarrierLabel.setFont(waveDials[transform::wavetable::carrierNote]->label.getFont());
+    waveCarrierLabel.setBorderSize(juce::BorderSize<int>(0));
+    waveCarrierLabel.setJustificationType(juce::Justification::centred);
     waveCarrierLabel.setInterceptsMouseClicks(true,false);
     constexpr std::array<const char*,3> carrierHelp{{
         "Follow the detected input pitch.",
@@ -4710,8 +5089,9 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     waveCarrierAttachment->sendInitialUpdate();
     waveImportButton.setName("IMPORT WAVEFORM");
     waveImportButton.setTooltip("Import a single-cycle WAV file, embedded in the preset and project.");
-    waveImportButton.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff19151f));
-    waveImportButton.setColour(juce::TextButton::textColourOffId,knobValueColour);
+    waveImportButton.getProperties().set("standardTextButton",true);
+    waveImportButton.setClickingTogglesState(false);
+    waveImportButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     waveImportButton.onClick=[this]{showWaveImport();};
     content.addAndMakeVisible(waveImportButton);
     auto& vowel=talkDials[0]->slider;
@@ -4767,8 +5147,6 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     channelDials[5]->slider.setDoubleClickReturnValue(true, 0.0);
     channelDials[6] = addDial("channelPresence", "PRESENCE", "Boost or cut the upper-mid presence band.");
     channelDials[6]->slider.setDoubleClickReturnValue(true, 0.0);
-    for (std::size_t i = 3; i < 7; ++i)
-        channelDials[i]->slider.setCentreDetent(0.0, 0.2);
     channelDials[7] = addDial("channelThreshold", "THRESH", "Level above which the compressor reduces gain.");
     channelDials[8] = addDial("channelRatio", "RATIO", "Compression ratio above the threshold.");
     channelDials[9] = addDial("channelAttack", "ATTACK", "How quickly compressor gain reduction increases.");
@@ -4835,6 +5213,18 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         tuneCustomAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             processor.parameters, transform::tune::customIds[i], note);
     }
+    for(std::size_t i=0;i<sendDials.size();++i)
+    {
+        const auto& send=transform::modules::sendInfo[i];
+        auto* dial=sendDials[i]=addDial(send.id,transform::modules::info[i].name,send.help);
+        dial->label.setName(send.name);
+        dial->slider.setName(send.name);
+        dial->label.setFont(juce::Font(juce::FontOptions(11.f,juce::Font::bold)));
+        dial->label.getProperties().set("centredNativeHeading",true);
+        dial->slider.getProperties().set("compactHarmonyReadout",true);
+        dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow,false,72,13);
+        dial->slider.setDoubleClickReturnValue(true,0.0);
+    }
     selectModule(processor.getEditorModule());
 
     const auto trackLockedMix = [this](Dial& dial)
@@ -4899,6 +5289,15 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
     if (bypassAttachment != nullptr)
         bypassAttachment->sendInitialUpdate();
 
+    sendsButton.setName("FX Sends");
+    sendsButton.setTooltip("Open or close FX send levels. Enable the corresponding auxiliary outputs in the host.");
+    sendsButton.getProperties().set("sendRoutingIcon",true);
+    sendsButton.getProperties().set("yellowActive",true);
+    sendsButton.getProperties().set("activeColour",presetAccentColour.toString());
+    sendsButton.setClickingTogglesState(true);
+    sendsButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    sendsButton.onClick=[this]{setSendsOpen(sendsButton.getToggleState());};
+    content.addAndMakeVisible(sendsButton);
     presetBrowserButton.setName("Preset Browser");
     presetBrowserButton.setTooltip("Open or close the preset browser");
     presetBrowserButton.getProperties().set("listIcon", true);
@@ -5090,9 +5489,10 @@ TransformAudioProcessorEditor::TransformAudioProcessorEditor(TransformAudioProce
         panel->onAnimateChanged = [this]
         {
             if (sequencerPanel == nullptr) return;
-            for (auto& other : sequencerPanels) if (other != nullptr) other->setAnimate(sequencerPanel->getAnimate());
+            const bool animate = sequencerPanel->getAnimate();
+            for (auto& other : sequencerPanels) if (other != nullptr) other->setAnimate(animate);
             updateAnimatedParameterDisplays();
-            saveInterfaceSettings();
+            saveInterfaceSettings(false, animate);
         };
     }
     sequencerPanel = sequencerPanels[0].get();
@@ -5147,6 +5547,11 @@ TransformAudioProcessorEditor::~TransformAudioProcessorEditor()
 {
     closingEditor = true;
     stopTimer();
+    grainHoldModeButton.onClick=nullptr;
+    grainBufferSwitches[0].onClick=nullptr;
+    grainBufferSwitches[0].onStateChange=nullptr;
+    if(grainHoldPressed&&grainHoldAttachment)
+    {grainHoldPressed=false;grainHoldAttachment->setValueAsCompleteGesture(0.f);}
     juce::PopupMenu::dismissAllActiveMenus();
     presetFileChooser.reset();
     waveFileChooser.reset();
@@ -5165,10 +5570,10 @@ TransformAudioProcessorEditor::~TransformAudioProcessorEditor()
     componentThemeEditor.reset();
     processor.flushComponentTheme();
     processor.cancelMidiLearn();
+    saveInterfaceSettings();
     sequencerPanel = nullptr;
     for (auto& panel : sequencerPanels) panel.reset();
     midiLearnOverlay.reset();
-    saveInterfaceSettings();
     if (presetFolderNameWindow != nullptr)
     {
         presetFolderNameWindow->exitModalState(0);
@@ -5183,6 +5588,7 @@ TransformAudioProcessorEditor::~TransformAudioProcessorEditor()
 
 bool TransformAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
 {
+    if(speakText.hasKeyboardFocus(true))return false;
     if (key.getKeyCode() == juce::KeyPress::leftKey)
         return handlePresetCursorKey(-1);
     if (key.getKeyCode() == juce::KeyPress::rightKey)
@@ -5299,6 +5705,7 @@ TransformAudioProcessorEditor::Dial* TransformAudioProcessorEditor::addDial(
     {
         dial->attachment = std::make_unique<SliderAttachment>(
             processor.parameters, id, dial->slider);
+        dial->slider.configureBipolarDetent();
         // SliderAttachment installs its own formatter; apply units afterwards.
         // All main-panel numeric parameters use their real (not normalised) values.
         if (auto* parameter = processor.parameters.getParameter(id))
@@ -5344,7 +5751,7 @@ TransformAudioProcessorEditor::Dial* TransformAudioProcessorEditor::addDial(
 
 void TransformAudioProcessorEditor::randomiseSelectedModule()
 {
-    if (presetBrowserOpen)
+    if (presetBrowserOpen || sendsOpen)
         return;
 
     // Refresh contextual availability (including the alternate FREQ knobs)
@@ -5476,6 +5883,12 @@ void TransformAudioProcessorEditor::refreshComponentTheme()
         {
             update(juce::Slider::textBoxTextColourId); update(juce::Slider::textBoxBackgroundColourId); update(juce::Slider::textBoxOutlineColourId);
         }
+        else if (dynamic_cast<juce::TextEditor*>(&component) != nullptr)
+        {
+            update(juce::TextEditor::textColourId);update(juce::TextEditor::backgroundColourId);
+            update(juce::TextEditor::outlineColourId);update(juce::TextEditor::focusedOutlineColourId);
+            update(juce::TextEditor::highlightColourId);update(juce::TextEditor::highlightedTextColourId);
+        }
         else if (dynamic_cast<juce::ComboBox*>(&component) != nullptr)
         {
             update(juce::ComboBox::backgroundColourId); update(juce::ComboBox::textColourId);
@@ -5605,26 +6018,70 @@ void TransformAudioProcessorEditor::TunerDisplay::paint(juce::Graphics& g)
     text("A4 = " + juce::String(reference, 1) + " Hz", 0, 108, 374, 14);
 }
 
+void TransformAudioProcessorEditor::updateGrainVisibility()
+{
+    using namespace transform::grain;
+    const bool main=fxPanelVisible()&&selectedModule==static_cast<int>(transform::modules::Id::grain);
+    const bool buffer=fxPanelVisible()&&selectedModule==static_cast<int>(transform::modules::Id::buffer);
+    grainDisplay.setVisible(main);grainBufferDisplay.setVisible(buffer);
+    grainSyncButton.setVisible(main);grainSyncLabel.setVisible(main);
+    const bool sync=grainSyncButton.getToggleState();
+    const bool enabled=modulePower[transform::modules::index(transform::modules::Id::buffer)].getToggleState();
+    const bool lengthSynced=grainLengthSyncButton.getToggleState();
+    grainLengthSyncButton.setVisible(buffer);grainLengthSyncLabel.setVisible(buffer);
+    grainLengthSyncButton.setEnabled(enabled);grainLengthSyncLabel.setEnabled(enabled);
+    for(std::size_t i=0;i<grainDials.size();++i)
+        if(auto* dial=grainDials[i])
+        {
+            const bool show=i<mainCount?(main&&(i!=1||!sync)&&(i!=20||sync)):
+                (buffer&&(i!=length||!lengthSynced)&&(i!=lengthGrid||lengthSynced));
+            dial->label.setVisible(show);dial->slider.setVisible(show);
+            if(i>=mainCount)
+            {
+                const bool use=enabled&&(i!=threshold||processor.parameters.getRawParameterValue("grainTrigger")->load()>=1.5f);
+                dial->label.setEnabled(use);dial->slider.setEnabled(use);
+            }
+        }
+    for(std::size_t i=0;i<bufferDials.size();++i)
+        if(auto* dial=bufferDials[i])
+        {
+            dial->label.setVisible(buffer);
+            dial->slider.setVisible(buffer);
+            dial->label.setEnabled(enabled);
+            dial->slider.setEnabled(enabled);
+        }
+    for(auto& button:grainBufferSwitches)
+    {
+        button.setVisible(buffer);
+        button.setEnabled(enabled);
+    }
+    if(grainHoldPressed&&(!buffer||!enabled))
+    {grainHoldPressed=false;grainHoldAttachment->setValueAsCompleteGesture(0.f);}
+    for(auto& heading:grainBufferModeLabels)
+    {heading.setVisible(buffer);heading.setEnabled(enabled);}
+    const auto showMode=[buffer,enabled](auto& buttons)
+    {
+        for(auto& button:buttons){button.setVisible(buffer);button.setEnabled(enabled);}
+    };
+    showMode(grainDirectionButtons);showMode(grainTriggerButtons);
+    grainHoldModeButton.setVisible(buffer);grainHoldModeButton.setEnabled(enabled);
+    grainCaptureButton.setVisible(buffer);
+    grainCaptureButton.setEnabled(enabled&&processor.parameters.getRawParameterValue("bypass")->load()<.5f);
+}
+
 void TransformAudioProcessorEditor::updateModuleEditorVisibility()
 {
+    for(auto* dial:sendDials) if(dial)
+    {
+        dial->label.setVisible(sendsOpen && !presetBrowserOpen);
+        dial->slider.setVisible(sendsOpen && !presetBrowserOpen);
+    }
     const bool isTune = selectedModule == static_cast<int>(transform::modules::Id::tune);
     const bool isPitch = selectedModule == static_cast<int>(transform::modules::Id::pitch);
     const bool isHarmony = selectedModule == static_cast<int>(transform::modules::Id::harmony);
     const bool isFreq = selectedModule == static_cast<int>(transform::modules::Id::freq);
     const bool isFreeze = selectedModule == static_cast<int>(transform::modules::Id::freeze);
-    const bool isGrain = selectedModule == static_cast<int>(transform::modules::Id::grain);
-    grainDisplay.setVisible(!presetBrowserOpen && isGrain);
-    const bool showGrain = !presetBrowserOpen && isGrain;
-    grainSyncButton.setVisible(showGrain);
-    grainSyncLabel.setVisible(showGrain);
-    for (std::size_t i = 0; i < grainDials.size(); ++i)
-        if (auto* dial = grainDials[i])
-        {
-            const bool visible = showGrain && (i != 1 || !grainSyncButton.getToggleState())
-                && (i != 20 || grainSyncButton.getToggleState());
-            dial->label.setVisible(visible);
-            dial->slider.setVisible(visible);
-        }
+    updateGrainVisibility();
     const bool isMorph = selectedModule == static_cast<int>(transform::modules::Id::morph);
     const bool isVocoder = selectedModule == static_cast<int>(transform::modules::Id::vocoder);
     const bool isDeEss = selectedModule == static_cast<int>(transform::modules::Id::deEss);
@@ -5632,107 +6089,117 @@ void TransformAudioProcessorEditor::updateModuleEditorVisibility()
     for (auto* dial : channelDials)
         if (dial != nullptr)
         {
-            dial->label.setVisible(!presetBrowserOpen && isChannel);
-            dial->slider.setVisible(!presetBrowserOpen && isChannel);
+            dial->label.setVisible(fxPanelVisible() && isChannel);
+            dial->slider.setVisible(fxPanelVisible() && isChannel);
         }
-    channelMeter.setVisible(!presetBrowserOpen && isChannel);
-    pitchAlgorithmLabel.setVisible(!presetBrowserOpen && isPitch);
-    for (auto& button : pitchAlgorithmButtons) button.setVisible(!presetBrowserOpen && isPitch);
-    deEssModeLabel.setVisible(!presetBrowserOpen && isDeEss);
-    for (auto& button : deEssModeButtons) button.setVisible(!presetBrowserOpen && isDeEss);
-    deEssMonitorLabel.setVisible(!presetBrowserOpen && isDeEss);
-    for (auto& button : deEssMonitorButtons) button.setVisible(!presetBrowserOpen && isDeEss);
-    deEssMeter.setVisible(!presetBrowserOpen && isDeEss);
+    channelMeter.setVisible(fxPanelVisible() && isChannel);
+    const bool isSpeak=fxPanelVisible()&&selectedModule==static_cast<int>(transform::modules::Id::speak);
+    speakText.setVisible(isSpeak);
+    speakTriggerButton.setVisible(isSpeak);
+    for(auto& choice:speakInputButtons)choice.setVisible(isSpeak);
+    for(auto& choice:speakModeButtons)choice.setVisible(isSpeak);
+    for(auto* dial:speakDials)if(dial)
+    {
+        dial->label.setVisible(isSpeak);
+        dial->slider.setVisible(isSpeak);
+    }
+    pitchAlgorithmLabel.setVisible(fxPanelVisible() && isPitch);
+    for (auto& button : pitchAlgorithmButtons) button.setVisible(fxPanelVisible() && isPitch);
+    deEssModeLabel.setVisible(fxPanelVisible() && isDeEss);
+    for (auto& button : deEssModeButtons) button.setVisible(fxPanelVisible() && isDeEss);
+    deEssMonitorLabel.setVisible(fxPanelVisible() && isDeEss);
+    for (auto& button : deEssMonitorButtons) button.setVisible(fxPanelVisible() && isDeEss);
+    deEssMeter.setVisible(fxPanelVisible() && isDeEss);
     for (auto* dial : deEssDials)
         if (dial != nullptr)
         {
-            dial->label.setVisible(!presetBrowserOpen && isDeEss);
-            dial->slider.setVisible(!presetBrowserOpen && isDeEss);
+            dial->label.setVisible(fxPanelVisible() && isDeEss);
+            dial->slider.setVisible(fxPanelVisible() && isDeEss);
         }
-    tunerDisplay.setVisible(!presetBrowserOpen && isTune);
-    freqModeLabel.setVisible(!presetBrowserOpen && isFreq);
-    for (auto& button : freqModeButtons) button.setVisible(!presetBrowserOpen && isFreq);
-    morphModeLabel.setVisible(!presetBrowserOpen && isMorph);
-    for (auto& button : morphModeButtons) button.setVisible(!presetBrowserOpen && isMorph);
-    freqSyncButton.setVisible(!presetBrowserOpen && isFreq);
-    freqRelativeButton.setVisible(!presetBrowserOpen && isFreq);
-    harmonyModeLabel.setVisible(!presetBrowserOpen && isHarmony);
-    for (auto& button : harmonyModeButtons) button.setVisible(!presetBrowserOpen && isHarmony);
-    vocoderCarrierLabel.setVisible(!presetBrowserOpen && isVocoder);
-    for (auto& button : vocoderCarrierButtons) button.setVisible(!presetBrowserOpen && isVocoder);
-    vocoderBandsDial->label.setVisible(!presetBrowserOpen && isVocoder);
-    vocoderBandsDial->slider.setVisible(!presetBrowserOpen && isVocoder);
+    tunerDisplay.setVisible(fxPanelVisible() && isTune);
+    freqModeLabel.setVisible(fxPanelVisible() && isFreq);
+    for (auto& button : freqModeButtons) button.setVisible(fxPanelVisible() && isFreq);
+    morphModeLabel.setVisible(fxPanelVisible() && isMorph);
+    for (auto& button : morphModeButtons) button.setVisible(fxPanelVisible() && isMorph);
+    freqSyncButton.setVisible(fxPanelVisible() && isFreq);
+    freqRelativeButton.setVisible(fxPanelVisible() && isFreq);
+    harmonyModeLabel.setVisible(fxPanelVisible() && isHarmony);
+    for (auto& button : harmonyModeButtons) button.setVisible(fxPanelVisible() && isHarmony);
+    vocoderCarrierLabel.setVisible(fxPanelVisible() && isVocoder);
+    for (auto& button : vocoderCarrierButtons) button.setVisible(fxPanelVisible() && isVocoder);
+    vocoderBandsDial->label.setVisible(fxPanelVisible() && isVocoder);
+    vocoderBandsDial->slider.setVisible(fxPanelVisible() && isVocoder);
     for (auto* dial : vocoderDials)
         if (dial != nullptr)
         {
-            dial->label.setVisible(!presetBrowserOpen && isVocoder);
-            dial->slider.setVisible(!presetBrowserOpen && isVocoder);
+            dial->label.setVisible(fxPanelVisible() && isVocoder);
+            dial->slider.setVisible(fxPanelVisible() && isVocoder);
         }
     for (auto* dial : morphDials)
         if (dial != nullptr)
         {
-            dial->label.setVisible(!presetBrowserOpen && isMorph);
-            dial->slider.setVisible(!presetBrowserOpen && isMorph);
+            dial->label.setVisible(fxPanelVisible() && isMorph);
+            dial->slider.setVisible(fxPanelVisible() && isMorph);
         }
     updateCreativeVisibility();
-    freezeAlgorithmLabel.setVisible(!presetBrowserOpen && isFreeze);
-    for (auto& button : freezeAlgorithmButtons) button.setVisible(!presetBrowserOpen && isFreeze);
-    const bool showFreezeVoices = !presetBrowserOpen && isFreeze
+    freezeAlgorithmLabel.setVisible(fxPanelVisible() && isFreeze);
+    for (auto& button : freezeAlgorithmButtons) button.setVisible(fxPanelVisible() && isFreeze);
+    const bool showFreezeVoices = fxPanelVisible() && isFreeze
         && freezeAlgorithmButtons[1].getToggleState() && freezeModeButtons[2].getToggleState();
     freezeVoiceModeLabel.setVisible(showFreezeVoices);
     for (auto& button : freezeVoiceModeButtons) button.setVisible(showFreezeVoices);
-    freezeModeLabel.setVisible(!presetBrowserOpen && isFreeze);
-    for (auto& button : freezeModeButtons) button.setVisible(!presetBrowserOpen && isFreeze);
-    freezeDirectionLabel.setVisible(!presetBrowserOpen && isFreeze);
-    for (auto& button : freezeDirectionButtons) button.setVisible(!presetBrowserOpen && isFreeze);
+    freezeModeLabel.setVisible(fxPanelVisible() && isFreeze);
+    for (auto& button : freezeModeButtons) button.setVisible(fxPanelVisible() && isFreeze);
+    freezeDirectionLabel.setVisible(fxPanelVisible() && isFreeze);
+    for (auto& button : freezeDirectionButtons) button.setVisible(fxPanelVisible() && isFreeze);
     for (auto* dial : freezeDials)
         if (dial != nullptr)
         {
-            dial->label.setVisible(!presetBrowserOpen && isFreeze);
-            dial->slider.setVisible(!presetBrowserOpen && isFreeze);
+            dial->label.setVisible(fxPanelVisible() && isFreeze);
+            dial->slider.setVisible(fxPanelVisible() && isFreeze);
         }
     for (auto* dial : freqDials)
         if (dial != nullptr)
         {
-            dial->label.setVisible(!presetBrowserOpen && isFreq);
-            dial->slider.setVisible(!presetBrowserOpen && isFreq);
+            dial->label.setVisible(fxPanelVisible() && isFreq);
+            dial->slider.setVisible(fxPanelVisible() && isFreq);
         }
-    const bool showRelative = !presetBrowserOpen && isFreq && freqRelativeButton.getToggleState();
+    const bool showRelative = fxPanelVisible() && isFreq && freqRelativeButton.getToggleState();
     freqRelativeDial->label.setVisible(showRelative);
     freqRelativeDial->slider.setVisible(showRelative);
-    freqDials[0]->label.setVisible(!presetBrowserOpen && isFreq && !showRelative);
-    freqDials[0]->slider.setVisible(!presetBrowserOpen && isFreq && !showRelative);
-    const bool showSyncDelay = !presetBrowserOpen && isFreq && freqSyncButton.getToggleState();
+    freqDials[0]->label.setVisible(fxPanelVisible() && isFreq && !showRelative);
+    freqDials[0]->slider.setVisible(fxPanelVisible() && isFreq && !showRelative);
+    const bool showSyncDelay = fxPanelVisible() && isFreq && freqSyncButton.getToggleState();
     freqDivisionDial->label.setVisible(showSyncDelay);
     freqDivisionDial->slider.setVisible(showSyncDelay);
-    freqDials[3]->label.setVisible(!presetBrowserOpen && isFreq && !showSyncDelay);
-    freqDials[3]->slider.setVisible(!presetBrowserOpen && isFreq && !showSyncDelay);
+    freqDials[3]->label.setVisible(fxPanelVisible() && isFreq && !showSyncDelay);
+    freqDials[3]->slider.setVisible(fxPanelVisible() && isFreq && !showSyncDelay);
     for (std::size_t i = 0; i < harmonyDials.size(); ++i)
     {
-        harmonyVoicePower[i].setVisible(!presetBrowserOpen && isHarmony);
+        harmonyVoicePower[i].setVisible(fxPanelVisible() && isHarmony);
         for (auto* dial : harmonyDials[i])
             if (dial != nullptr)
             {
-                dial->label.setVisible(!presetBrowserOpen && isHarmony);
-                dial->slider.setVisible(!presetBrowserOpen && isHarmony);
+                dial->label.setVisible(fxPanelVisible() && isHarmony);
+                dial->slider.setVisible(fxPanelVisible() && isHarmony);
             }
     }
     for (auto* component : { static_cast<juce::Component*>(&tuneScaleLabel),
                              static_cast<juce::Component*>(&tuneScaleBox) })
-        component->setVisible(!presetBrowserOpen && isTune);
-    for (auto& note : tuneCustomButtons) note.setVisible(!presetBrowserOpen && isTune);
+        component->setVisible(fxPanelVisible() && isTune);
+    for (auto& note : tuneCustomButtons) note.setVisible(fxPanelVisible() && isTune);
     for (auto* dial : { tuneKeyDial, tuneAmountDial, tuneSpeedDial, tuneToleranceDial, tuneVibratoDial, tuneReferenceDial })
         if (dial != nullptr)
         {
-            dial->label.setVisible(!presetBrowserOpen && isTune);
-            dial->slider.setVisible(!presetBrowserOpen && isTune);
+            dial->label.setVisible(fxPanelVisible() && isTune);
+            dial->slider.setVisible(fxPanelVisible() && isTune);
         }
     for (auto* dial : { pitchSemitonesDial, pitchFineDial, pitchFormantDial,
                        pitchExtraDials[0], pitchExtraDials[1], pitchExtraDials[2], pitchExtraDials[3], pitchExtraDials[4], pitchExtraDials[5] })
         if (dial != nullptr)
         {
-            dial->label.setVisible(!presetBrowserOpen && isPitch);
-            dial->slider.setVisible(!presetBrowserOpen && isPitch);
+            dial->label.setVisible(fxPanelVisible() && isPitch);
+            dial->slider.setVisible(fxPanelVisible() && isPitch);
         }
 }
 
@@ -5786,7 +6253,29 @@ void TransformAudioProcessorEditor::layoutFxSelectors()
         const auto id=transform::modules::index(order[slot]);
         moduleTabs[id].setBounds(fxSelectorSlot(static_cast<int>(slot)));
         modulePower[id].setBounds(2,3,16,18);
+        if(auto* dial=sendDials[id])
+        {
+            const int x=22+135*static_cast<int>(slot%6);
+            const int y=slot<6?103:169;
+            dial->label.setBounds(x,y,135,14);
+            dial->slider.setBounds(x,y+14,135,44);
+        }
     }
+    // The connectors are noninteractive children of the scaled content;
+    // they follow the linked group and are included in its drag snapshot.
+    constexpr std::array<transform::modules::Id,3> linked{{
+        transform::modules::Id::tune,transform::modules::Id::pitch,transform::modules::Id::harmony}};
+    for(std::size_t i=0;i<fxLeadLinks.size();++i)
+    {
+        const auto left=moduleTabs[transform::modules::index(linked[i])].getBounds();
+        const auto right=moduleTabs[transform::modules::index(linked[i+1])].getBounds();
+        fxLeadLinks[i].setBounds(left.getRight(),left.getCentreY(),right.getX()-left.getRight(),1);
+        fxLeadLinks[i].setVisible(!presetBrowserOpen);
+    }
+}
+void TransformAudioProcessorEditor::FxGroupLink::paint(juce::Graphics& g)
+{
+    g.fillAll(templateTheme::ink(*this,juce::Colour(0xff59616a)));
 }
 void TransformAudioProcessorEditor::moveFxOrderDrag(const juce::MouseEvent& event,transform::modules::FxStage stage,bool firstMove)
 {
@@ -5866,6 +6355,9 @@ void TransformAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
 }
 void TransformAudioProcessorEditor::selectModule(int index)
 {
+    sendsOpen=false;
+    sendsButton.setToggleState(false,juce::dontSendNotification);
+    randomButton.setEnabled(true);
     selectedModule = juce::jlimit(0, static_cast<int>(transform::modules::count) - 1, index);
     processor.setEditorModule(selectedModule);
     for (size_t i = 0; i < moduleTabs.size(); ++i)
@@ -5878,8 +6370,8 @@ void TransformAudioProcessorEditor::selectModule(int index)
 
 void TransformAudioProcessorEditor::updateCreativeVisibility()
 {
-    const bool morph=!presetBrowserOpen && selectedModule==static_cast<int>(transform::modules::Id::morph);
-    const bool vocoder=!presetBrowserOpen && selectedModule==static_cast<int>(transform::modules::Id::vocoder);
+    const bool morph=fxPanelVisible() && selectedModule==static_cast<int>(transform::modules::Id::morph);
+    const bool vocoder=fxPanelVisible() && selectedModule==static_cast<int>(transform::modules::Id::vocoder);
     const bool spectral=morph && morphModeButtons[transform::creative::spectralMode].getToggleState();
     const bool wave=morph && morphModeButtons[transform::wavetable::mode].getToggleState();
     const bool talk=vocoder && vocoderCarrierButtons[transform::creative::talkMode].getToggleState();
@@ -5924,20 +6416,16 @@ void TransformAudioProcessorEditor::updateCreativeVisibility()
 void TransformAudioProcessorEditor::updateModuleStatus()
 {
     updateCreativeVisibility();
+    speakTriggerButton.setEnabled(modulePower[transform::modules::index(transform::modules::Id::speak)].getToggleState()
+        &&processor.parameters.getRawParameterValue("bypass")->load()<.5f);
     if (selectedModule == static_cast<int>(transform::modules::Id::tune))
         updateTunerDisplay();
-    if (selectedModule == static_cast<int>(transform::modules::Id::grain))
-    {
-        const bool visible = !presetBrowserOpen;
-        const bool sync = grainSyncButton.getToggleState();
-        grainDials[1]->label.setVisible(visible && !sync);
-        grainDials[1]->slider.setVisible(visible && !sync);
-        grainDials[20]->label.setVisible(visible && sync);
-        grainDials[20]->slider.setVisible(visible && sync);
-    }
+    if (selectedModule == static_cast<int>(transform::modules::Id::grain)
+        || selectedModule == static_cast<int>(transform::modules::Id::buffer))
+        updateGrainVisibility();
     if (selectedModule == static_cast<int>(transform::modules::Id::freq))
     {
-        const bool visible = !presetBrowserOpen;
+        const bool visible = fxPanelVisible();
         const bool relative = freqRelativeButton.getToggleState();
         freqRelativeDial->label.setVisible(visible && relative);
         freqRelativeDial->slider.setVisible(visible && relative);
@@ -5961,7 +6449,7 @@ void TransformAudioProcessorEditor::updateModuleStatus()
         }
         const bool microMidi = micro && freezeModeButtons[2].getToggleState();
         const bool mono = !freezeVoiceModeButtons[0].getToggleState();
-        const bool showVoices = !presetBrowserOpen && microMidi;
+        const bool showVoices = fxPanelVisible() && microMidi;
         freezeVoiceModeLabel.setVisible(showVoices);
         freezeVoiceModeLabel.setEnabled(microMidi);
         for (auto& button : freezeVoiceModeButtons)
@@ -6009,8 +6497,30 @@ void TransformAudioProcessorEditor::updateModuleStatus()
     }
 }
 
+void TransformAudioProcessorEditor::setSendsOpen(bool shouldOpen)
+{
+    if(shouldOpen && presetBrowserOpen) setPresetBrowserOpen(false);
+    sendsOpen=shouldOpen;
+    sendsButton.setToggleState(shouldOpen,juce::dontSendNotification);
+    for(std::size_t i=0;i<moduleTabs.size();++i)
+        moduleTabs[i].setToggleState(!shouldOpen && static_cast<int>(i)==selectedModule,juce::dontSendNotification);
+    randomButton.setEnabled(!shouldOpen);
+    updatePresetBrowserVisibility();
+    if(shouldOpen)
+        information.setText("FX SENDS | Set output levels; activate the corresponding host outputs. Main MIX and OUT are independent.",
+                            juce::dontSendNotification);
+}
+
 void TransformAudioProcessorEditor::setPresetBrowserOpen(bool shouldOpen)
 {
+    if(shouldOpen && sendsOpen)
+    {
+        sendsOpen=false;
+        sendsButton.setToggleState(false,juce::dontSendNotification);
+        randomButton.setEnabled(true);
+        for(std::size_t i=0;i<moduleTabs.size();++i)
+            moduleTabs[i].setToggleState(static_cast<int>(i)==selectedModule,juce::dontSendNotification);
+    }
     presetBrowserOpen = shouldOpen;
     presetBrowserButton.setToggleState(shouldOpen,
                                        juce::dontSendNotification);
@@ -6048,6 +6558,7 @@ void TransformAudioProcessorEditor::updatePresetBrowserVisibility()
         moduleTabs[i].setVisible(! presetBrowserOpen);
         modulePower[i].setVisible(! presetBrowserOpen);
     }
+    for(auto& link:fxLeadLinks)link.setVisible(!presetBrowserOpen);
     updateModuleEditorVisibility();
     information.setVisible(! presetBrowserOpen);
     if (presetBrowserOpen) setMidiLearnOpen(false);
@@ -6157,6 +6668,20 @@ void TransformAudioProcessorEditor::updateSequencerTargetHighlights()
         const int bank = processor.assignedSequencerBank(transform::sequencer::targetChoiceForParameter(parameterId));
         dial->label.setTargetAppearance(bank >= 0, processor.sequencerColour(bank >= 0 ? bank : 0));
     }
+    const bool animate=sequencerPanel->getAnimate();
+    const auto updateBufferButton=[this,animate](BufferTargetButton& button)
+    {
+        const auto id=button.sequencerDragId;
+        const int bank=processor.assignedSequencerBank(transform::sequencer::targetChoiceForParameter(id));
+        auto animated=animate&&bank>=0&&button.isEnabled()
+            ? processor.getSequencerAnimatedNormalised(id):std::nullopt;
+        if(&button==&speakTriggerButton&&processor.speakPlaying()&&button.isEnabled())
+            animated=1.f;
+        button.setSequencerAppearance(bank,processor.sequencerColour(bank>=0?bank:0),animated);
+    };
+    updateBufferButton(grainCaptureButton);
+    updateBufferButton(speakTriggerButton);
+    updateBufferButton(grainBufferSwitches[0]);
     const int waveBank=processor.assignedSequencerBank(transform::sequencer::wavetableFirstTargetChoice);
     waveSelectorLabel.setTargetAppearance(waveBank>=0,processor.sequencerColour(waveBank>=0?waveBank:0));
     sequencerPanel->updateTargetHighlights();
@@ -7177,7 +7702,9 @@ void TransformAudioProcessorEditor::paint(juce::Graphics& g)
     {
         // One shared tab panel above the module editor; panel gaps are 6 px.
         drawControlPanel(18.0f, 62.0f, 818.0f, 30.0f);
-        if (selectedModule == static_cast<int>(transform::modules::Id::tune))
+        if(sendsOpen) drawControlPanel(18.0f,98.0f,818.0f,134.0f);
+        else if (selectedModule == static_cast<int>(transform::modules::Id::tune)
+            || selectedModule == static_cast<int>(transform::modules::Id::speak))
         {
             drawControlPanel(18.0f, 98.0f, 320.0f, 134.0f);
             drawControlPanel(344.0f, 98.0f, 492.0f, 134.0f);
@@ -7210,7 +7737,8 @@ void TransformAudioProcessorEditor::paint(juce::Graphics& g)
             drawControlPanel(18.0f, 98.0f, 406.0f, 134.0f);
             drawControlPanel(430.0f, 98.0f, 406.0f, 134.0f);
         }
-        else if (selectedModule == static_cast<int>(transform::modules::Id::grain))
+        else if (selectedModule == static_cast<int>(transform::modules::Id::grain)
+              || selectedModule == static_cast<int>(transform::modules::Id::buffer))
         {
             drawControlPanel(18.0f, 98.0f, 150.0f, 134.0f);
             drawControlPanel(174.0f, 98.0f, 662.0f, 134.0f);
@@ -7319,6 +7847,34 @@ void TransformAudioProcessorEditor::resized()
         for (std::size_t i = 0; i < buttons.size(); ++i)
             buttons[i].setBounds(x, firstY + static_cast<int>(i) * step, width, height);
     };
+    speakText.setBounds(24,104,308,79);
+    for(std::size_t i=0;i<speakInputButtons.size();++i)
+    {
+        speakInputButtons[i].setBounds(24,186+static_cast<int>(i)*18,105,18);
+        speakModeButtons[i].setBounds(132,186+static_cast<int>(i)*18,98,18);
+    }
+    speakTriggerButton.setBounds(244,201,84,22);
+    // Retain the 11 px headings, 72 px readouts and 44 px rotary height.
+    // The smaller column spacing leaves SIB beside HI CUT and LEVEL at
+    // the end of the upper row, without widening or compressing the GUI.
+    const std::array<transform::speak::Index,6> speechUpper{{
+        transform::speak::pitch,transform::speak::speed,transform::speak::mouth,
+        transform::speak::throat,transform::speak::expression,transform::speak::level}};
+    const std::array<transform::speak::Index,5> speechLower{{
+        transform::speak::breath,transform::speak::highCut,transform::speak::sibilance,
+        transform::speak::robot,transform::speak::voiceCharacter}};
+    const auto layoutSpeechRow=[this](const auto& speechRow,int speechY)
+    {
+        for(std::size_t speechColumn=0;speechColumn<speechRow.size();++speechColumn)
+        {
+            const int speechX=350+static_cast<int>(speechColumn)*80;
+            auto* speechDial=speakDials[speechRow[speechColumn]];
+            speechDial->label.setBounds(speechX,speechY,80,14);
+            speechDial->slider.setBounds(speechX,speechY+14,80,44);
+        }
+    };
+    layoutSpeechRow(speechUpper,103);
+    layoutSpeechRow(speechLower,169);
     // PITCH uses the same two-panel geometry and full-size knob row as VOCODER.
     pitchAlgorithmLabel.setBounds(22, 105, 98, 13);
     centreRadioGroup(pitchAlgorithmButtons, 18, 106, 120, 15, 15);
@@ -7365,6 +7921,89 @@ void TransformAudioProcessorEditor::resized()
     freqRelativeDial->slider.setBounds(freqDials[0]->slider.getBounds());
     // Left activity display; two ten-column rows keep the original rotary height.
     grainDisplay.setBounds(24, 103, 138, 124);
+    {
+        using namespace transform::grain;
+        using namespace transform::bufferPanel;
+        grainBufferDisplay.setBounds(displayX,displayY,displayWidth,displayHeight);
+        // Use the native 9 px radio font to reserve the full option labels.
+        // Nine equal 65 px rotary cells precede this measured right column.
+        const juce::Font radioFont(juce::FontOptions(dca::compactRadio::optionFontSize,juce::Font::bold));
+        float longestRadio=0.f;
+        for(const auto* group:{&grainDirectionButtons,&grainTriggerButtons})
+            for(const auto& button:*group)
+                longestRadio=juce::jmax(longestRadio,juce::GlyphArrangement::getStringWidth(radioFont,button.getButtonText()));
+        const int modeWidth=juce::jmax(76,static_cast<int>(std::ceil(longestRadio))+21);
+        const int modeX=panelRight-modeWidth;
+        const int gridX=modeX-columns*pitch;
+        const std::array<Dial*,columns> upper{{
+            grainDials[length],grainDials[speed],bufferDials[transform::buffer::size],
+            grainDials[overdub],grainDials[captureGrid],grainDials[slices],
+            grainDials[repeat],grainDials[ratchet],grainDials[swing]}};
+        const std::array<Dial*,columns> lower{{
+            grainDials[start],bufferDials[transform::buffer::pitch],bufferDials[transform::buffer::density],
+            bufferDials[transform::buffer::mix],grainDials[refresh],grainDials[scramble],
+            grainDials[skip],grainDials[probability],grainDials[threshold]}};
+        const auto placeBufferRow=[&](const auto& row,int y)
+        {
+            std::array<HeadingMetrics,columns> metrics{};
+            for(int i=0;i<columns;++i)
+            {
+                auto* dial=row[static_cast<std::size_t>(i)];
+                dial->slider.setBounds(gridX+i*pitch,y+14,pitch,44);
+                const auto font=dial->label.getFont();
+                metrics[static_cast<std::size_t>(i)]={juce::GlyphArrangement::getStringWidth(font,dial->label.getText().trim()),
+                    juce::GlyphArrangement::getStringWidth(font,"::"),
+                    juce::GlyphArrangement::getStringWidth(font," ")};
+            }
+            const int firstCentre=gridX+pitch/2;
+            const auto positions=placeHeadings(metrics,firstCentre,modeX);
+            for(int i=0;i<columns;++i)
+            {
+                const auto c=static_cast<std::size_t>(i);
+                auto& label=row[c]->label;
+                const auto& pos=positions[c];
+                label.dragHandleRight=pos.markerRight;
+                label.nativeMarkerGap=pos.markerGap;
+                label.nativeCaptionCentreX=static_cast<float>(firstCentre+i*pitch-pos.left);
+                label.setBounds(pos.left,y,pos.right-pos.left,14);
+            }
+        };
+        placeBufferRow(upper,compactTopY);
+        placeBufferRow(lower,compactBottomY);
+        grainDials[lengthGrid]->label.setBounds(grainDials[length]->label.getBounds());
+        grainDials[lengthGrid]->label.dragHandleRight=grainDials[length]->label.dragHandleRight;
+        grainDials[lengthGrid]->label.nativeMarkerGap=grainDials[length]->label.nativeMarkerGap;
+        grainDials[lengthGrid]->label.nativeCaptionCentreX=grainDials[length]->label.nativeCaptionCentreX;
+        grainDials[lengthGrid]->slider.setBounds(grainDials[length]->slider.getBounds());
+        const auto lengthBounds=grainDials[length]->slider.getBounds();
+        grainLengthSyncLabel.setBounds(lengthBounds.getRight()-15,lengthBounds.getY(),16,13);
+        grainLengthSyncButton.setBounds(lengthBounds.getRight()-14,lengthBounds.getY()+12,14,14);
+        const auto placeMode=[modeX,modeWidth](juce::Label& heading,auto& buttons,const auto& order,int y)
+        {
+            heading.setBounds(modeX+dca::compactRadio::headingInset,y,modeWidth-dca::compactRadio::headingInset,12);
+            for(std::size_t i=0;i<order.size();++i)
+                buttons[order[i]].setBounds(modeX,y+13+static_cast<int>(i)*16,modeWidth,16);
+        };
+        placeMode(grainBufferModeLabels[0],grainDirectionButtons,std::array<std::size_t,3>{{0,2,1}},103);
+        placeMode(grainBufferModeLabels[1],grainTriggerButtons,std::array<std::size_t,3>{{0,1,2}},167);
+
+        // Native button labels are measured, not shrunk. The compact M/T
+        // control sits alongside HOLD, using Afterglow's exact 16 x 26 cell.
+        const juce::Font buttonFont(juce::FontOptions(9.f,juce::Font::bold));
+        const auto buttonWidth=[&](const juce::ToggleButton& button,int minimum)
+        {
+            return juce::jmax(minimum,static_cast<int>(std::ceil(
+                juce::GlyphArrangement::getStringWidth(buttonFont,button.getButtonText())))+4);
+        };
+        const int captureMin=buttonWidth(grainCaptureButton,40);
+        const int loopMin=buttonWidth(grainBufferSwitches[1],30);
+        const int holdMin=buttonWidth(grainBufferSwitches[0],40);
+        const auto row=placeButtons(captureMin,loopMin,holdMin);
+        grainCaptureButton.setBounds(row.captureX,buttonY,row.captureWidth,buttonHeight);
+        grainBufferSwitches[1].setBounds(row.loopX,buttonY,row.loopWidth,buttonHeight);
+        grainBufferSwitches[0].setBounds(row.holdX,buttonY,row.holdWidth,buttonHeight);
+        grainHoldModeButton.setBounds(row.modeX,modeLedY,modeLedWidth,modeLedHeight);
+    }
     constexpr std::array<int, 20> grainOrder {{ 0, 1, 21, 2, 3, 8, 19, 14, 15, 12, 5, 11, 18, 6, 4, 9, 10, 13, 7, 16 }};
     for (std::size_t i = 0; i < grainOrder.size(); ++i)
     {
@@ -7589,6 +8228,7 @@ void TransformAudioProcessorEditor::resized()
         themeDial != nullptr ? &themeDial->slider : nullptr,
         browserMixDial != nullptr ? &browserMixDial->label : nullptr,
         browserMixDial != nullptr ? &browserMixDial->slider : nullptr);
+    sendsButton.setBounds(currentPresetLabel.getX()-32,currentPresetLabel.getY(),26,26);
     mixLockButton.setBounds(891, 66, 14, 14);
 
     presetFolderLabel.setBounds(28, 66, 252, 14);
@@ -7750,6 +8390,87 @@ void TransformAudioProcessorEditor::GrainDisplay::paint(juce::Graphics& g)
     g.setColour(text); g.drawText(juce::String(frame.activeCount) + " ACTIVE", 62, 111, getWidth() - 65, 11, juce::Justification::centredRight);
 }
 
+void TransformAudioProcessorEditor::GrainBufferDisplay::tick(TransformAudioProcessor& p)
+{
+    using namespace transform::grain;
+    p.requestGrainBufferGraph();
+    BufferFrame next{};
+    const auto now=juce::Time::getMillisecondCounter();
+    bool changed=false;
+    if(p.readGrainBufferGraph(next)&&next!=frame)
+    {
+        if(next[bufferStatus]>1.5f&&next[bufferCaptureGeneration]!=frame[bufferCaptureGeneration])
+        {captureFlash=true;captureFlashStarted=now;}
+        if(next[bufferStatus]<.5f)captureFlash=false;
+        frame=next;changed=true;
+    }
+    if(captureFlash&&now-captureFlashStarted>=850u)
+    {captureFlash=false;changed=true;}
+    if(changed)repaint();
+}
+void TransformAudioProcessorEditor::GrainBufferDisplay::paint(juce::Graphics& g)
+{
+    using namespace transform::grain;
+    const auto& palette=templateTheme::getPalette(getLookAndFeel());
+    const auto ink=templateTheme::colour(palette,templateTheme::grainForward);
+    const auto recordInk=templateTheme::colour(palette,templateTheme::grainReverse);
+    const auto text=templateTheme::ink(*this,knobLabelColour);
+    const auto outline=templateTheme::ink(*this,knobTrackColour);
+    const auto rect=getLocalBounds().toFloat().reduced(1);
+    g.setColour(templateTheme::ink(*this,juce::Colour(0xff10151b)));
+    g.fillRoundedRectangle(rect,2.f);
+    g.setColour(outline);g.drawRoundedRectangle(rect,2.f,1.f);
+    g.setFont(juce::Font(juce::FontOptions(9.f,juce::Font::bold)));
+    g.setColour(text);g.drawText("LIVE HISTORY",0,1,getWidth(),11,juce::Justification::centred);
+    const int traceHeight=juce::jmax(1,(getHeight()-50)/2);
+    const juce::Rectangle<float> live(5.f,14.f,static_cast<float>(getWidth()-10),static_cast<float>(traceHeight));
+    const juce::Rectangle<float> selected(5.f,static_cast<float>(29+traceHeight),
+        static_cast<float>(getWidth()-10),static_cast<float>(traceHeight));
+    const auto drawTrace=[&](juce::Rectangle<float> area,int startIndex)
+    {
+        g.setColour(outline);
+        g.drawHorizontalLine(juce::roundToInt(area.getCentreY()),area.getX(),area.getRight());
+        juce::Path path;
+        for(int i=0;i<bufferGraphBins;++i)
+        {
+            const float x=area.getX()+area.getWidth()*static_cast<float>(i)/static_cast<float>(bufferGraphBins-1);
+            const float y=area.getCentreY()-std::clamp(frame[static_cast<std::size_t>(startIndex+i)],-1.f,1.f)*area.getHeight()*.46f;
+            if(i==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
+        }
+        g.setColour(ink);g.strokePath(path,juce::PathStrokeType(1.f));
+    };
+    const float lo=std::clamp(frame[selectionLeft],0.f,1.f),hi=std::clamp(frame[selectionRight],lo,1.f);
+    g.setColour(ink.withAlpha(.17f));
+    g.fillRect(live.getX()+lo*live.getWidth(),live.getY(),(hi-lo)*live.getWidth(),live.getHeight());
+    drawTrace(live,0);
+    g.setColour(recordInk);g.drawVerticalLine(juce::roundToInt(live.getRight()),live.getY(),live.getBottom());
+    g.setColour(text);g.drawText("CAPTURED REGION",0,16+traceHeight,getWidth(),11,juce::Justification::centred);
+    drawTrace(selected,bufferGraphBins);
+    if(frame[bufferStatus]>1.5f)
+    {
+        g.setColour(recordInk);g.drawVerticalLine(juce::roundToInt(selected.getX()+selected.getWidth()*std::clamp(frame[recordPosition],0.f,1.f)),selected.getY(),selected.getBottom());
+        g.setColour(ink.brighter(.35f));g.drawVerticalLine(juce::roundToInt(selected.getX()+selected.getWidth()*std::clamp(frame[scanPosition],0.f,1.f)),selected.getY(),selected.getBottom());
+    }
+    g.setColour(text);g.setFont(juce::Font(juce::FontOptions(9.f)));
+    juce::String status;
+    const auto duration=juce::String(frame[lengthMs]*.001f,2)+" s";
+    if(frame[bufferStatus]<.5f)status="BUFFER OFF";
+    else if(frame[captureProgress]>=0)
+        status="CAPTURING "+juce::String(juce::roundToInt(frame[captureProgress]*100))+"%";
+    else if(frame[bufferCaptureQueued]>.5f)status="WAITING FOR GRID";
+    else if(frame[bufferCaptureWaiting]>.5f)
+        status=frame[bufferStatus]>1.5f?"RECAPTURE PENDING":"WAITING FOR HISTORY";
+    else if(frame[bufferStatus]<1.5f)status="WAITING FOR HISTORY";
+    else if(captureFlash)
+    {
+        status="CAPTURED  "+duration;
+        g.setColour(ink.brighter(.35f));
+    }
+    else if(frame[bufferScanStopped]>.5f)status="STOPPED  "+duration;
+    else status=juce::String(frame[bufferHeld]>.5f?"HELD  ":"PLAYING  ")+duration;
+    g.drawText(status,2,getHeight()-17,getWidth()-4,14,juce::Justification::centred,false);
+}
+
 void TransformAudioProcessorEditor::showWaveImport()
 {
     if(waveChooserActive)return;
@@ -7792,7 +8513,7 @@ void TransformAudioProcessorEditor::WaveDisplay::tick(TransformAudioProcessor& p
 void TransformAudioProcessorEditor::WavePageRail::paint(juce::Graphics& g)
 {
     const juce::Font font(juce::FontOptions(dca::compactRadio::headingFontSize,juce::Font::bold));
-    const juce::String caption=advancedPage?"ADVANCED":"MAIN";
+    const juce::String caption=advancedPage?secondaryCaption:primaryCaption;
     const float y=static_cast<float>(getHeight())*.5f;
     // One continuous horizontal connector passes underneath both radio
     // rings and ends just before the fixed, left-aligned caption.
@@ -7890,6 +8611,7 @@ void TransformAudioProcessorEditor::timerCallback()
         if (componentThemeEditor != nullptr) componentThemeEditor->refresh(true);
     }
     if (grainDisplay.isShowing()) grainDisplay.tick(processor);
+    if (grainBufferDisplay.isShowing()) grainBufferDisplay.tick(processor);
     if(spectralDisplay.isShowing()) spectralDisplay.tick(processor);
     if(waveDisplay.isShowing())
     {
@@ -7905,9 +8627,16 @@ void TransformAudioProcessorEditor::timerCallback()
     if (midiLearnOverlay != nullptr && midiLearnOverlay->isVisible()) midiLearnOverlay->refresh();
     if (deEssMeter.isVisible()) deEssMeter.setReduction(processor.getDeEssReductionDb());
     if (channelMeter.isVisible()) channelMeter.setReduction(processor.getChannelReductionDb());
-    const bool leftKeyDown = isShowing()
+    const auto speechRevision=processor.getSpeakTextRevision();
+    if(speechRevision!=displayedSpeakRevision)
+    {
+        const auto speech=processor.getSpeakText();
+        if(speakText.getText()!=speech)speakText.setText(speech,false);
+        displayedSpeakRevision=speechRevision;
+    }
+    const bool leftKeyDown = isShowing() && !speakText.hasKeyboardFocus(true)
         && juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::leftKey);
-    const bool rightKeyDown = isShowing()
+    const bool rightKeyDown = isShowing() && !speakText.hasKeyboardFocus(true)
         && juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::rightKey);
     if (leftKeyDown && ! previousPresetKeyDown)
         stepPreset(-1);
@@ -7963,14 +8692,19 @@ void TransformAudioProcessorEditor::timerCallback()
     }
 }
 
-void TransformAudioProcessorEditor::saveInterfaceSettings(bool setZoomDefault) const
+void TransformAudioProcessorEditor::saveInterfaceSettings(
+    bool setZoomDefault, std::optional<bool> animateOverride) const
 {
     const auto directory = TransformAudioProcessor::getSettingsDirectory();
     if (! directory.isDirectory() && directory.createDirectory().failed())
         return;
+    // Preserve the last explicit ANIMATE selection across unrelated GUI
+    // saves, including closing an older open editor with a different state.
+    const auto storedSettings = loadInterfaceSettings();
+    const bool animate = animateOverride.value_or(storedSettings.sequencerAnimate);
     // Other GUI preference writes must never change the default zoom.
     const int scalePercent = setZoomDefault ? processor.getEditorZoomPercent()
-                                           : loadInterfaceSettings().scalePercent;
+                                           : storedSettings.scalePercent;
     const double themePercent = processor.componentPalette().themePercent.value_or(50.0);
     juce::String text;
     text << "; Transform interface settings\r\n"
@@ -7978,10 +8712,7 @@ void TransformAudioProcessorEditor::saveInterfaceSettings(bool setZoomDefault) c
          << "ScalePercent=" << scalePercent << "\r\n"
          << "ThemePercent=" << juce::String(themePercent, 1) << "\r\n"
          << "SequencerOpen=" << (sequencerOpen ? 1 : 0) << "\r\n"
-         << "SequencerAnimate="
-         << (sequencerPanel != nullptr && sequencerPanel->getAnimate()
-                 ? 1 : 0)
-         << "\r\n";
+         << "SequencerAnimate=" << (animate ? 1 : 0) << "\r\n";
     directory.getChildFile("Settings.ini").replaceWithText(text);
 }
 

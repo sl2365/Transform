@@ -69,7 +69,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 214> targets
+inline constexpr std::array<TargetInfo, 259> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -284,7 +284,52 @@ inline constexpr std::array<TargetInfo, 214> targets
     { "waveTableCarrierNote", "Wavetable Carrier Note" },
     { "waveTableAttack", "Wavetable Spectral Attack" },
     { "waveTableRelease", "Wavetable Spectral Release" },
-    { "waveTableDrift", "Wavetable Harmonic Drift" }
+    { "waveTableDrift", "Wavetable Harmonic Drift" },
+    { "grainBufferLength", "Buffer Length" },
+    { "grainBufferStart", "Buffer Start" },
+    { "grainBufferSpeed", "Buffer Speed" },
+    { "grainOverdub", "Buffer Overdub" },
+    { "grainSlices", "Buffer Slices" },
+    { "grainScramble", "Buffer Scramble" },
+    { "grainRepeat", "Buffer Slice Repeat" },
+    { "grainSkip", "Buffer Slice Skip" },
+    { "grainRatchet", "Buffer Ratchet" },
+    { "grainProbability", "Buffer Probability" },
+    { "grainSwing", "Buffer Swing" },
+    { "grainThreshold", "Buffer Capture Threshold" },
+    { "grainLengthGrid", "Buffer Length Division" },
+    { "grainCaptureGrid", "Buffer Capture Grid" },
+    { "grainRefresh", "Buffer Auto Refresh" },
+    { "bufferPitch", "Buffer Pitch" },
+    { "bufferMix", "Buffer Mix" },
+    { "bufferGrainSize", "Buffer Grain Size" },
+    { "bufferGrainDensity", "Buffer Grain Density" },
+    { "grainCaptureAction", "Buffer Capture" },
+    { "grainHold", "Buffer Hold" },
+    { "speakPitch", "Speech Pitch" },
+    { "speakSpeed", "Speaking Speed" },
+    { "speakMouth", "Mouth Resonance" },
+    { "speakThroat", "Throat Resonance" },
+    { "speakExpression", "Speech Expression" },
+    { "speakBreath", "Speech Breath" },
+    { "speakHighCut", "Speech High Cut" },
+    { "speakLevel", "Speech Level" },
+    { "speakRobot", "Robot Character" },
+    { "speakAction", "Speak Trigger" },
+    { "speakVoice", "Voice Character" },
+    { "speakSibilance", "Sibilance" },
+    { "sendTune", "Tune Send" },
+    { "sendPitch", "Pitch Send" },
+    { "sendFreq", "Frequency Shifter Send" },
+    { "sendHarmony", "Harmony Send" },
+    { "sendFreeze", "Freeze Send" },
+    { "sendGrain", "Grain Send" },
+    { "sendVocoder", "Vocoder Send" },
+    { "sendMorph", "Morph Send" },
+    { "sendDeEss", "De-Esser Send" },
+    { "sendChannel", "Channel Send" },
+    { "sendBuffer", "Buffer Send" },
+    { "sendSpeak", "Speak Send" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -332,6 +377,20 @@ inline constexpr int freezeCreativeFirstTargetChoice = 112;
 inline constexpr int freqRelativeTargetChoice = 115;
 inline constexpr int freezeGlideTargetChoice = 116;
 inline constexpr int grainFirstTargetChoice = 117;
+inline constexpr int grainBufferFirstTargetChoice = 215;
+inline constexpr int bufferTextureFirstTargetChoice = 230;
+inline constexpr int bufferCaptureTargetChoice = 234;
+inline constexpr int bufferHoldTargetChoice = 235;
+inline constexpr int speakFirstTargetChoice = 236;
+inline constexpr int speakRobotTargetChoice = 244;
+inline constexpr int speakTriggerTargetChoice = 245;
+inline constexpr int speakVoiceTargetChoice = 246;
+inline constexpr int speakSibilanceTargetChoice = 247;
+inline constexpr int sendFirstTargetChoice = 248;
+inline constexpr int migrateSchema23TargetChoice(int choice) noexcept
+{
+    return choice==244?0:choice;
+}
 
 inline constexpr int sequencerGateAttackTargetChoice = 151;
 inline constexpr int sequencerGateReleaseTargetChoice = 152;
