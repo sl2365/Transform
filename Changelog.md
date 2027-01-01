@@ -1,5 +1,20 @@
 # Transform Changelog
 
+## 1.55.1 — ENV caption build fix (2027-01-01)
+
+- Complete the Template v0.1.91 ENV label port by adding the missing fixedCaptionWidth member and its matching native-width caption rendering branch. Resolve MSVC C2039 without changing DSP, parameter IDs, panel geometry or any other control behaviour.
+- Increment the build version. Windows rebuild remains to be verified.
+
+## 1.55.0 — Template v0.1.91 sequencer, envelope follower and hard steps (2027-01-01)
+
+- Integrate the exact Template v0.1.91 sequencer/Gate and ENV panel, direction clock, detector, target evaluator, circular range-link artwork, selector response, centre-detent interaction and bounded LED halos. Keep the existing GUI dimensions and product controls.
+- Introduce Normal, Env Played, Env Step, Played and Step as alphabetically presented Direction Modes for each sequencer. Reserve the old Played direction index for automation compatibility and migrate old saved Played settings to Forward + Played. MIDI chord phrases advance only once. ENV motion uses the previous callback's edge summary.
+- Add the independent INT/EXT envelope follower with sensitivity, attack, release, HP, LP, bipolar depth, live graph and sixteen destination slots. Reuse the existing external sidechain input; do not affect dedicated effect sidechain behaviour or the twelve auxiliary sends. Remember the expanded panel, selected bank and ENV view per host instance. Append the two Envelope theme colours.
+- Preserve all 259 original target IDs; append Bypass, twelve FX power destinations and eight ENV controls. Use the shared mirrored selector response in all three polarities, including shaped Depth/Offset. Interpret Bypass as Power for modulation only and keep its stored parameter unchanged. Drag FX power LEDs without disturbing effect reordering. Animate affected power states and sends without changing manual state.
+- At zero SQ attack/release or in Step modes, bypass generic downstream parameter ramps for owned, nonzero-depth targets, including main MIX/OUT/Power and send levels. Retain ordinary automation smoothing, nonzero sequencer envelopes and intrinsic effect/transport transitions. Expand GT ATT and GT REL to 0–100 ms; zero bypasses both Gate smoothing stages for that edge.
+- Complete partial or older presets with immutable factory defaults, including blank/missing values; save completed state. Preserve verified schema migrations and discard unverified legacy target indices rather than guessing. Advance schema 26 to 27 without reordering existing target IDs. Preserve pins, theme, text, user wavetable, routing and per-instance MIDI maps.
+- Standalone tests: 786,796 Gate/hard-step regression cases, 15,120 Power/polarity cases, shaped thresholds, MIDI phrase/Step clocks, detector behaviour, preset completion, send hard steps and normal ramps. Source parity verified for the shared algorithms and panel. Windows JUCE compilation, GUI zoom and host audio/automation tests still required. README and Resources unchanged.
+
 ## 1.54.2 — Build warning fix (2026-12-27)
 
 - Resolve MSVC C4458 in updateSendAppearance() by renaming the local properties reference to sliderProperties. No functional, DSP, parameter or GUI layout changes.

@@ -37,7 +37,7 @@ public:
         for(auto& route:routes) invalidate(route);
     }
     void setControls(const std::array<float,N>& levels,const std::array<bool,N>& available,
-                     const std::array<bool,N>& enabled,bool master) noexcept
+                     const std::array<bool,N>& enabled,bool master, const std::array<bool,N>& hardLevels = {}) noexcept
     {
         for(std::size_t i=0;i<N;++i)
         {
@@ -46,6 +46,7 @@ public:
             route.target=master&&enabled[i]&&available[i]&&std::isfinite(levels[i])
                 ?std::clamp(levels[i]*0.01f,0.0f,1.0f):0.0f;
             if(!route.active) invalidate(route);
+            else if(hardLevels[i] && master && enabled[i]) route.gain=route.target;
         }
     }
     bool wants(std::size_t i) const noexcept

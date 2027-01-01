@@ -105,6 +105,7 @@ private:
         std::function<juce::String()> parameterIdProvider;
         bool dragHandleOnly = false;
         bool dragHandleRight = false;
+        bool fixedCaptionWidth = false;
         float nativeMarkerGap = 0.f;
         float nativeCaptionCentreX = -1.0f; // optional measured BUFFER heading centre
         void refreshThemeColour();
@@ -465,7 +466,43 @@ private:
     int fxOrderShown=-1,fxDragChoice=-1,fxDragFrom=-1,fxDragTo=-1;
     juce::Point<int> fxDragPoint;
     juce::Image fxDragImage;
-    std::array<dca::compactRadio::LedLabelToggle, transform::modules::count> modulePower;
+    class SequencerPowerToggle : public juce::ToggleButton
+    {
+    public:
+        juce::String sequencerDragId;
+        SequencerPowerToggle() { setMouseCursor(juce::MouseCursor::PointingHandCursor); }
+        bool hitTest(int x,int y) override
+        {
+            const auto delta=juce::Point<float>(static_cast<float>(x),static_cast<float>(y))-getLocalBounds().toFloat().getCentre();
+            const auto radius=0.5f*static_cast<float>(getProperties().getWithDefault("ledDiameter",8.0f));
+            return delta.x*delta.x+delta.y*delta.y<=radius*radius;
+        }
+        void mouseDown(const juce::MouseEvent& event) override
+        {
+            held=isEnabled()&&event.mods.isLeftButtonDown(); dragged=false;
+            if(held) setState(juce::Button::buttonDown);
+        }
+        void mouseDrag(const juce::MouseEvent& event) override
+        {
+            if(!held||dragged||event.getDistanceFromDragStart()<4||sequencerDragId.isEmpty()) return;
+            if(auto* container=juce::DragAndDropContainer::findParentDragContainerFor(this))
+                if(!container->isDragAndDropActive())
+                {
+                    dragged=true;
+                    container->startDragging(juce::var(juce::String("transform-sequencer-target:")+sequencerDragId),this);
+                }
+        }
+        void mouseUp(const juce::MouseEvent& event) override
+        {
+            const bool click=held&&!dragged&&hitTest(event.x,event.y);
+            held=dragged=false;
+            setState(juce::Button::buttonNormal);
+            if(click) triggerClick();
+        }
+    private:
+        bool held=false,dragged=false;
+    };
+    std::array<SequencerPowerToggle, transform::modules::count> modulePower;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,
                transform::modules::count> moduleAttachments;
     class TunerDisplay final : public juce::Component
@@ -487,7 +524,7 @@ private:
     int selectedModule = 0;
     // Keep the larger paint bounds for the glow, but only the visible power
     // circle is interactive. Use the same diameter property as the renderer.
-    class BypassToggle final : public juce::ToggleButton
+    class BypassToggle final : public SequencerPowerToggle
     {
     public:
         bool hitTest(int x, int y) override
@@ -570,6 +607,10 @@ private:
     void refreshPresetList();
     void updatePresetNavigationDisplay();
     void setSequencerOpen(bool);
+    void storeLowerPanelState();
+    void restoreLowerPanelView();
+    bool envelopeViewSelected=false;
+    int selectedSequencerBank=0;
     void showZoomMenu();
     void setZoomPercent(int);
     void updateZoomLimits();

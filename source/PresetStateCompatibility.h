@@ -10,7 +10,7 @@ namespace dca::presetState
 {
 inline bool number(const juce::var& raw, double& value)
 {
-    const auto text = raw.toString();
+    const auto text = raw.toString().trim();
     const auto* begin = text.toRawUTF8();
     const auto* end = begin + text.getNumBytesAsUTF8();
     const auto parsed = std::from_chars(begin, end, value);
@@ -28,14 +28,20 @@ juce::Result complete(juce::ValueTree& incoming, const juce::ValueTree& factory,
 {
     double version = 0;
     if (!incoming.hasType(factory.getType())
-        || !number(incoming.getProperty("schemaVersion"), version)
-        || version < 1 || version > currentSchema || std::floor(version) != version)
+        || (incoming.hasProperty("schemaVersion")
+            && incoming.getProperty("schemaVersion").toString().trim().isNotEmpty()
+            && (!number(incoming.getProperty("schemaVersion"), version)
+                || version < 0 || version > currentSchema || std::floor(version) != version)))
         return juce::Result::fail("Invalid or unsupported preset/state schema.");
 
     const int schema = static_cast<int>(version);
-    const int maxTarget = targetLimit(schema);
+    const int declaredTargetLimit = targetLimit(schema);
+    // Pre-schema and unverified legacy catalogues can still restore stable
+    // parameter IDs. Their numeric target indices cannot safely be guessed.
+    const bool knownCatalogue = declaredTargetLimit >= 0;
+    const int maxTarget = knownCatalogue ? declaredTargetLimit : targetLimit(currentSchema);
     if (maxTarget < 0)
-        return juce::Result::fail("This older preset/state schema has incompatible parameter choices.");
+        return juce::Result::fail("Invalid current sequencer target catalogue.");
 
     auto next = factory.createCopy();
     std::map<juce::String, juce::ValueTree> fields;
@@ -57,6 +63,13 @@ juce::Result complete(juce::ValueTree& incoming, const juce::ValueTree& factory,
         if (field == fields.end()) continue; // Obsolete parameter, not part of this product's current layout.
         if (!seen.insert(id).second)
             return juce::Result::fail("Duplicate preset parameter: " + id);
+
+        // A missing PARAM child, missing value attribute, or blank value
+        // keeps the immutable factory value rather than the live instance value.
+        if (!source.hasProperty("value") || source.getProperty("value").toString().trim().isEmpty())
+            continue;
+        if (isTarget(id) && !knownCatalogue)
+            continue;
 
         double value = 0;
         if (!number(source.getProperty("value"), value))
@@ -82,7 +95,7 @@ juce::Result complete(juce::ValueTree& incoming, const juce::ValueTree& factory,
             field->second.setProperty("value", source.getProperty("value"), nullptr);
     }
 
-    if (seen.empty())
+    if (seen.empty() && !knownCatalogue)
         return juce::Result::fail("No recognised preset parameters.");
 
     // Before exclusive ownership, duplicate assignments could be legitimate.
@@ -110,7 +123,7 @@ juce::Result complete(juce::ValueTree& incoming, const juce::ValueTree& factory,
     {
         const auto key = "waveform" + juce::String(bank + 1);
         double wave = sine;
-        if (incoming.hasProperty(key)
+        if (incoming.hasProperty(key) && incoming.getProperty(key).toString().trim().isNotEmpty()
             && (!number(incoming.getProperty(key), wave)
                 || std::floor(wave) != wave || wave < -1 || wave > 13))
             return juce::Result::fail("Invalid saved sequencer waveform.");

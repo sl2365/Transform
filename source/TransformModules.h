@@ -252,9 +252,9 @@ public:
     void setFxOrder(int choice) noexcept { transition.request(choice); }
     void setEnabled(const Enabled& states) noexcept { enabled = states; }
     void resetSends() noexcept { sendRouter.reset(); pitchEngine.setReferenceSend(false); }
-    void setSendControls(const SendLevels& levels, const Enabled& hostBuses, bool master) noexcept
+    void setSendControls(const SendLevels& levels, const Enabled& hostBuses, bool master, const Enabled& hardLevels = {}) noexcept
     {
-        sendRouter.setControls(levels,hostBuses,enabled,master);
+        sendRouter.setControls(levels,hostBuses,enabled,master,hardLevels);
         pitchEngine.setReferenceSend(sendRouter.wants(index(Id::tune)));
     }
     void setPitchControls(float semitones, float cents, float formant, bool masterEnabled, const pitch::Enhancements& enhancements = {},
